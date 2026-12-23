@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Camera,
   CheckCircle2,
+  Clock,
   KeyRound,
   RefreshCw,
   ShieldCheck,
@@ -28,37 +29,42 @@ export default function VistaLinkMagico({ token }) {
   const [aviso, setAviso] = useState(null)
   const [procesando, setProcesando] = useState(false)
 
-  // Control de código de permiso (6 dígitos)
   const [mostrarCajaToken, setMostrarCajaToken] = useState(false)
   const [pendienteToken, setPendienteToken] = useState(null)
   const [codigoOverride, setCodigoOverride] = useState('')
 
-  const cargarResumen = useCallback(async () => {
-    setCargando(true)
-    setErrorLink('')
-    const { data, error } = await supabase.rpc('validar_magic_link', {
-      p_token: token,
-      p_fecha: fechaColombiaIso()
-    })
+  const cargarResumen = useCallback(
+    async (silencioso = false) => {
+      if (!silencioso) setCargando(true)
+      setErrorLink('')
+      const { data, error } = await supabase.rpc('validar_magic_link', {
+        p_token: token,
+        p_fecha: fechaColombiaIso()
+      })
 
-    if (error || !data?.valido) {
-      setErrorLink(data?.mensaje || 'Este enlace no es válido o ya venció.')
-      setResumen(null)
-    } else {
-      setResumen(data)
-    }
-    setCargando(false)
-  }, [token])
+      if (error || !data?.valido) {
+        setErrorLink(data?.mensaje || 'Este enlace no es válido o ya venció.')
+        setResumen(null)
+      } else {
+        setResumen(data)
+      }
+      if (!silencioso) setCargando(false)
+    },
+    [token]
+  )
 
   useEffect(() => {
-    cargarResumen()
+    cargarResumen(false)
+    const timer = setInterval(() => {
+      cargarResumen(true)
+    }, 30000)
+    return () => clearInterval(timer)
   }, [cargarResumen])
 
   const procesarQr = async (codigoCrudo, overrideCode = null) => {
     const codigo = String(codigoCrudo || '').trim()
     if (!codigo || procesando) return
 
-    // Si el usuario ya había escrito el código de 6 dígitos antes de escanear, lo usamos
     const codigoAEnviar =
       overrideCode || (codigoOverride.trim().length === 6 ? codigoOverride.trim() : null)
 
@@ -105,7 +111,6 @@ export default function VistaLinkMagico({ token }) {
     e.preventDefault()
     if (codigoOverride.trim().length < 6) return
 
-    // Si ya había escaneado un QR bloqueado por horario, lo autoriza de inmediato
     if (pendienteToken) {
       await procesarQr(pendienteToken, codigoOverride.trim())
     } else {
@@ -138,6 +143,11 @@ export default function VistaLinkMagico({ token }) {
     )
   }
 
+  const habilitado = resumen.habilitado !== false
+  const permiteTokenComida =
+    resumen.categoria === 'COMIDA' &&
+    (resumen.estado === 'FUERA_DE_HORARIO' || resumen.estado === 'NO_PROGRAMADO_HOY')
+
   const etiquetaServicio =
     resumen.categoria === 'BUS'
       ? 'Abordaje Bus'
@@ -151,15 +161,22 @@ export default function VistaLinkMagico({ token }) {
         {/* Encabezado */}
         <div className="bg-[#0A1156] text-white rounded-2xl p-4 space-y-2 shadow">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-500/20 text-emerald-200 rounded-xl text-xs font-extrabold">
-              <ShieldCheck className="w-4 h-4" />
-              LISTO PARA ESCANEAR
-            </span>
+            {habilitado ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-500/20 text-emerald-200 rounded-xl text-xs font-extrabold">
+                <ShieldCheck className="w-4 h-4" />
+                HABILITADO PARA ESCANEAR
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-500/25 text-amber-200 rounded-xl text-xs font-extrabold">
+                <Clock className="w-4 h-4" />
+                NO HABILITADO AÚN
+              </span>
+            )}
             <button
               type="button"
-              onClick={cargarResumen}
+              onClick={() => cargarResumen(false)}
               className="p-2 bg-white/15 hover:bg-white/25 rounded-xl"
-              title="Actualizar contadores"
+              title="Actualizar estado y contadores"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
@@ -168,9 +185,32 @@ export default function VistaLinkMagico({ token }) {
             ASOATURS Pass · {resumen.viaje_nombre}
           </div>
           <h1 className="text-2xl font-black truncate">{etiquetaServicio}</h1>
+          {resumen.fecha_co && (
+            <div className="text-[11px] text-slate-300">
+              Fecha CO: {resumen.fecha_co} · Hora: {resumen.hora_co || '--:--'}
+              {resumen.horario_inicio && resumen.horario_fin
+                ? ` · Franja: ${resumen.horario_inicio} - ${resumen.horario_fin}`
+                : ''}
+            </div>
+          )}
         </div>
 
-        {/* Contadores Ciegos */}
+        {/* Aviso claro de bloqueo por fecha, programación diaria u horario */}
+        {!habilitado && resumen.mensaje_estado && (
+          <div className="bg-amber-50 border-2 border-amber-400 rounded-2xl p-4 text-amber-950 space-y-1">
+            <div className="flex items-center gap-2 font-black text-base">
+              <Clock className="w-5 h-5 text-amber-700 shrink-0" />
+              <span>{resumen.mensaje_estado}</span>
+            </div>
+            {resumen.fecha_inicio && resumen.fecha_fin && (
+              <p className="text-xs text-amber-900 font-semibold pl-7">
+                Vigencia del viaje: {resumen.fecha_inicio} al {resumen.fecha_fin}.
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Contadores */}
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-2xl bg-emerald-50 border-2 border-emerald-300 p-4 text-center">
             <div className="text-xs font-extrabold text-emerald-800 uppercase">🟢 Listos</div>
@@ -185,19 +225,18 @@ export default function VistaLinkMagico({ token }) {
           </div>
         </div>
 
-        {/* Botón siempre visible para ingresar código de permiso (en comidas) */}
-        {resumen.categoria === 'COMIDA' && !mostrarCajaToken && (
+        {/* Código de permiso cuando es comida fuera de horario o no programada hoy */}
+        {permiteTokenComida && !mostrarCajaToken && (
           <button
             type="button"
             onClick={() => setMostrarCajaToken(true)}
-            className="w-full py-2.5 px-4 bg-amber-100 hover:bg-amber-200 border-2 border-amber-300 text-amber-950 font-extrabold rounded-xl text-sm inline-flex items-center justify-center gap-2"
+            className="w-full py-3 px-4 bg-amber-100 hover:bg-amber-200 border-2 border-amber-400 text-amber-950 font-extrabold rounded-xl text-sm inline-flex items-center justify-center gap-2"
           >
             <KeyRound className="w-4 h-4" />
-            Ingresar código de permiso (fuera de horario)
+            Ingresar código de permiso (1 solo uso)
           </button>
         )}
 
-        {/* Cajita de Token de 6 dígitos */}
         {mostrarCajaToken && (
           <form
             onSubmit={enviarTokenOverride}
@@ -239,12 +278,6 @@ export default function VistaLinkMagico({ token }) {
                 {pendienteToken ? 'Autorizar' : 'Aplicar'}
               </button>
             </div>
-
-            <p className="text-[11px] text-amber-900 font-semibold">
-              {pendienteToken
-                ? 'Digita el código y presiona Autorizar para aprobar al pasajero que acabas de escanear.'
-                : 'Digita el código de 6 dígitos y luego escanea el QR del pasajero.'}
-            </p>
           </form>
         )}
 
@@ -279,9 +312,17 @@ export default function VistaLinkMagico({ token }) {
           </div>
         )}
 
-        {/* Cámara */}
+        {/* Cámara solo cuando está habilitado (o si se abrió la caja de token) */}
         <div className="bg-white rounded-2xl border-2 border-slate-200 p-4">
-          {camaraActiva ? (
+          {!habilitado && !mostrarCajaToken ? (
+            <div className="text-center py-6 space-y-2 text-slate-600">
+              <Clock className="w-10 h-10 mx-auto text-amber-600" />
+              <div className="font-extrabold text-[#0A1156]">Cámara en espera</div>
+              <p className="text-xs">
+                Se activará automáticamente cuando corresponda el día, la programación o la hora del servicio.
+              </p>
+            </div>
+          ) : camaraActiva ? (
             <div className="w-full overflow-hidden rounded-xl">
               <EscanerQrCamara
                 onDetect={(texto) => procesarQr(texto)}
