@@ -1,0 +1,12 @@
+{
+  "name": "ASOATURS Pass",
+  "short_name": "ASOATURS",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0A1156",
+  "theme_color": "#0A1156",
+  "icons": [
+    { "src": "/logo.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/logo.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
