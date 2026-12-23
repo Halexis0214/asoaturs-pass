@@ -2,6 +2,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import QRCodeLib from 'qrcode'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import ModalEditarPasajero from './ModalEditarPasajero'
 import {
   ArrowLeft,
   Bus,
@@ -147,7 +148,9 @@ async function generarPngEscarapela(pasajero, nombreViaje) {
         .replace(/[^a-z0-9]+/g, '_')
       resolve({
         blob,
-        file: blob ? new File([blob], `escarapela_${safeName}.png`, { type: 'image/png' }) : null
+        file: blob
+          ? new File([blob], `escarapela_${safeName}.png`, { type: 'image/png' })
+          : null
       })
     }, 'image/png')
   })
@@ -159,21 +162,21 @@ export default function ReportesYControl({ onVolver }) {
   const [viajeId, setViajeId] = useState('')
   const [pasajeros, setPasajeros] = useState([])
   const [logs, setLogs] = useState([])
+  const [tokensUsados, setTokensUsados] = useState([])
   const [cargando, setCargando] = useState(true)
   const [aviso, setAviso] = useState(null)
 
-  // Pestaña 1: Consumos, Precios y Liquidación
   const [fechaFiltro, setFechaFiltro] = useState(fechaColombiaIso())
   const [verTodoElViaje, setVerTodoElViaje] = useState(false)
   const [servicioFiltro, setServicioFiltro] = useState('TODOS')
   const [precios, setPrecios] = useState({})
 
-  // Pestaña 2: Pasajeros, Saldos y Escarapelas
   const [busFiltro, setBusFiltro] = useState('TODOS')
   const [busqueda, setBusqueda] = useState('')
   const [enviosGrupo, setEnviosGrupo] = useState({})
   const [seleccionadosQr, setSeleccionadosQr] = useState([])
   const [pasajeroQr, setPasajeroQr] = useState(null)
+  const [pasajeroEditar, setPasajeroEditar] = useState(null)
   const [modalImpresion, setModalImpresion] = useState(false)
   const [modalWhatsApp, setModalWhatsApp] = useState(null)
   const [telefonoDestino, setTelefonoDestino] = useState('')
@@ -181,7 +184,6 @@ export default function ReportesYControl({ onVolver }) {
   const [confirmarReenvio, setConfirmarReenvio] = useState(false)
   const [generandoPng, setGenerandoPng] = useState(false)
 
-  // Pestaña 3: Horarios y Permisos
   const [horarios, setHorarios] = useState(HORARIOS_DEFAULT)
   const [guardandoHorarios, setGuardandoHorarios] = useState(false)
   const [tokenActivo, setTokenActivo] = useState(null)
@@ -191,7 +193,9 @@ export default function ReportesYControl({ onVolver }) {
     setCargando(true)
     const { data } = await supabase
       .from('trips')
-      .select('id, nombre, fecha_inicio, fecha_fin, horarios_servicios, excursiones_extras')
+      .select(
+        'id, nombre, fecha_inicio, fecha_fin, horarios_servicios, precios_servicios, excursiones_extras'
+      )
       .order('fecha_inicio', { ascending: false })
 
     if (data && data.length > 0) {
@@ -216,33 +220,41 @@ export default function ReportesYControl({ onVolver }) {
     } else {
       setHorarios(HORARIOS_DEFAULT)
     }
-  }, [viajeActual])
 
-  // Cargar precios guardados de este viaje
-  useEffect(() => {
-    if (!viajeId) {
-      setPrecios({})
-      return
-    }
-    try {
-      const guardados = JSON.parse(localStorage.getItem(clavePreciosStorage(viajeId)) || '{}')
-      setPrecios(guardados && typeof guardados === 'object' ? guardados : {})
-    } catch (_) {
-      setPrecios({})
-    }
-  }, [viajeId])
-
-  const actualizarPrecioServicio = (servicio, valorRaw) => {
-    const limpio = Number(String(valorRaw || '').replace(/\D/g, '')) || 0
-    setPrecios((prev) => {
-      const siguiente = { ...prev, [servicio]: limpio }
-      try {
-        if (viajeId) {
-          localStorage.setItem(clavePreciosStorage(viajeId), JSON.stringify(siguiente))
+    if (viajeId) {
+      const dbPrecios =
+        viajeActual?.precios_servicios && typeof viajeActual.precios_servicios === 'object'
+          ? viajeActual.precios_servicios
+          : null
+      if (dbPrecios && Object.keys(dbPrecios).length > 0) {
+        setPrecios(dbPrecios)
+      } else {
+        try {
+          const guardados = JSON.parse(
+            localStorage.getItem(clavePreciosStorage(viajeId)) || '{}'
+          )
+          setPrecios(guardados && typeof guardados === 'object' ? guardados : {})
+        } catch (_) {
+          setPrecios({})
         }
-      } catch (_) {}
-      return siguiente
-    })
+      }
+    }
+  }, [viajeActual, viajeId])
+
+  const actualizarPrecioServicio = async (servicio, valorRaw) => {
+    const limpio = Number(String(valorRaw || '').replace(/\D/g, '')) || 0
+    const siguiente = { ...precios, [servicio]: limpio }
+    setPrecios(siguiente)
+
+    try {
+      if (viajeId) {
+        localStorage.setItem(clavePreciosStorage(viajeId), JSON.stringify(siguiente))
+        await supabase
+          .from('trips')
+          .update({ precios_servicios: siguiente })
+          .eq('id', viajeId)
+      }
+    } catch (_) {}
   }
 
   const cargarDatosViaje = useCallback(async () => {
@@ -301,6 +313,15 @@ export default function ReportesYControl({ onVolver }) {
       .order('marcado_at', { ascending: true })
 
     setLogs(logsData || [])
+
+    const { data: tokData } = await supabase
+      .from('override_tokens')
+      .select('id, codigo, usado, usado_en_passenger_id, creado_por, created_at')
+      .eq('trip_id', viajeId)
+      .eq('usado', true)
+      .order('created_at', { ascending: false })
+
+    setTokensUsados(tokData || [])
   }, [viajeId])
 
   useEffect(() => {
@@ -309,10 +330,11 @@ export default function ReportesYControl({ onVolver }) {
     setTokenActivo(null)
   }, [cargarDatosViaje])
 
-  // --- Cálculos Pestaña 1 (Consumos y Liquidación con Precios) ---
   const opcionesServicio = useMemo(() => {
     const tours = Array.isArray(viajeActual?.excursiones_extras)
-      ? viajeActual.excursiones_extras.filter(Boolean).map((t) => String(t).trim().toUpperCase())
+      ? viajeActual.excursiones_extras
+          .filter(Boolean)
+          .map((t) => String(t).trim().toUpperCase())
       : []
     return [...SERVICIOS_COMIDA, ...tours]
   }, [viajeActual])
@@ -324,7 +346,9 @@ export default function ReportesYControl({ onVolver }) {
 
   const fechasActivas = useMemo(() => {
     if (!verTodoElViaje) return [fechaFiltro]
-    const set = new Set(generarRangoFechas(viajeActual?.fecha_inicio, viajeActual?.fecha_fin))
+    const set = new Set(
+      generarRangoFechas(viajeActual?.fecha_inicio, viajeActual?.fecha_fin)
+    )
     logs.forEach((l) => {
       if (l.fecha) set.add(l.fecha)
     })
@@ -388,13 +412,13 @@ export default function ReportesYControl({ onVolver }) {
     return { filas, totalSi, totalNo, granTotalPagar, granTotalNoComieron }
   }, [serviciosActivos, reportePorDia, precios])
 
-  // Generador de Acta / PDF con valores a pagar y detalle día por día
   const imprimirActaPdf = () => {
     const ventana = window.open('', '_blank', 'width=960,height=720')
     if (!ventana) {
       setAviso({
         tipo: 'error',
-        texto: 'Tu navegador bloqueó la ventana de impresión. Permite ventanas emergentes e intenta de nuevo.'
+        texto:
+          'Tu navegador bloqueó la ventana de impresión. Permite ventanas emergentes e intenta de nuevo.'
       })
       return
     }
@@ -432,7 +456,7 @@ export default function ReportesYControl({ onVolver }) {
                         hour: '2-digit',
                         minute: '2-digit'
                       })
-                      const tokenTag = l.marcado_por?.startsWith('TOKEN:') ? ' [Permiso]' : ''
+                      const tokenTag = l.marcado_por?.includes('TOKEN') ? ' [Permiso]' : ''
                       return `<div style="font-size:12px;padding:2px 0;border-bottom:1px solid #f1f5f9;">
                         <strong>${escapeHtml(crm.nombre_completo || 'Pasajero')}</strong>
                         (CC ${escapeHtml(crm.cedula || '-')}) — ${hora}${tokenTag}
@@ -544,7 +568,6 @@ export default function ReportesYControl({ onVolver }) {
     }, 300)
   }
 
-  // --- Cálculos Pestaña 2 (Pasajeros y Saldos) ---
   const busesDisponibles = useMemo(() => {
     const set = new Set(pasajeros.map((p) => p.bus_asignado || 'Sin bus'))
     return ['TODOS', ...Array.from(set)]
@@ -590,13 +613,16 @@ export default function ReportesYControl({ onVolver }) {
     return pasajerosFiltrados
   }, [pasajeros, pasajerosFiltrados, seleccionadosQr])
 
-  // --- Acciones Pestaña 2 ---
   const marcarSaldoPagado = async (pasajero) => {
     const pagado = !pasajero.saldo_pagado
     setPasajeros((prev) =>
       prev.map((p) =>
         p.id === pasajero.id
-          ? { ...p, saldo_pagado: pagado, saldo_pendiente: pagado ? 0 : p.saldo_pendiente }
+          ? {
+              ...p,
+              saldo_pagado: pagado,
+              saldo_pendiente: pagado ? 0 : p.saldo_pendiente
+            }
           : p
       )
     )
@@ -670,7 +696,10 @@ export default function ReportesYControl({ onVolver }) {
         a.click()
         URL.revokeObjectURL(url)
       }
-      setAviso({ tipo: 'ok', texto: `Se descargaron ${integrantes.length} escarapela(s) en PNG.` })
+      setAviso({
+        tipo: 'ok',
+        texto: `Se descargaron ${integrantes.length} escarapela(s) en PNG.`
+      })
     } catch (_) {
       setAviso({ tipo: 'error', texto: 'No se pudo generar la imagen PNG.' })
     } finally {
@@ -756,14 +785,17 @@ export default function ReportesYControl({ onVolver }) {
     if (modalWhatsApp.logPrevio && !confirmarReenvio) {
       setAviso({
         tipo: 'error',
-        texto: 'Este grupo ya fue enviado. Marca "Confirmar reenvío" para enviarlo de nuevo.'
+        texto:
+          'Este grupo ya fue enviado. Marca "Confirmar reenvío" para enviarlo de nuevo.'
       })
       return
     }
     const tel = normalizarTelefonoCo(telefonoDestino)
     await registrarEnvioGrupo(modalWhatsApp.keyRegistro, tel)
     const encoded = encodeURIComponent(mensajeWhatsApp)
-    const url = tel ? `https://wa.me/${tel}?text=${encoded}` : `https://wa.me/?text=${encoded}`
+    const url = tel
+      ? `https://wa.me/${tel}?text=${encoded}`
+      : `https://wa.me/?text=${encoded}`
     window.open(url, '_blank', 'noopener,noreferrer')
     setModalWhatsApp(null)
   }
@@ -772,7 +804,10 @@ export default function ReportesYControl({ onVolver }) {
     try {
       await navigator.clipboard.writeText(mensajeWhatsApp)
       if (modalWhatsApp) {
-        await registrarEnvioGrupo(modalWhatsApp.keyRegistro, normalizarTelefonoCo(telefonoDestino))
+        await registrarEnvioGrupo(
+          modalWhatsApp.keyRegistro,
+          normalizarTelefonoCo(telefonoDestino)
+        )
       }
       setAviso({ tipo: 'ok', texto: 'Mensaje copiado y envío registrado.' })
     } catch (_) {
@@ -780,7 +815,6 @@ export default function ReportesYControl({ onVolver }) {
     }
   }
 
-  // --- Acciones Pestaña 3 (Horarios y Token) ---
   const generarTokenPermiso = async () => {
     if (!viajeId) return
     setGenerandoToken(true)
@@ -802,7 +836,10 @@ export default function ReportesYControl({ onVolver }) {
     try {
       await navigator.clipboard.writeText(codigo)
     } catch (_) {}
-    setAviso({ tipo: 'ok', texto: 'Código generado (válido por 5 minutos para 1 solo uso).' })
+    setAviso({
+      tipo: 'ok',
+      texto: 'Código generado (válido por 5 minutos para 1 solo uso).'
+    })
   }
 
   const guardarHorarios = async () => {
@@ -824,7 +861,6 @@ export default function ReportesYControl({ onVolver }) {
 
   return (
     <div className="w-full max-w-5xl mx-auto min-w-0 overflow-x-hidden space-y-5">
-      {/* Encabezado: Volver + Selector de Viaje */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <button
           type="button"
@@ -848,7 +884,6 @@ export default function ReportesYControl({ onVolver }) {
         </select>
       </div>
 
-      {/* Navegación clara de 3 pestañas */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         <button
           type="button"
@@ -912,12 +947,8 @@ export default function ReportesYControl({ onVolver }) {
         </div>
       )}
 
-      {/* =======================================================
-          PESTAÑA 1: CONSUMOS Y LIQUIDACIÓN
-         ======================================================= */}
       {pestana === 'CONSUMOS' && (
         <div className="space-y-4">
-          {/* Controles de filtro */}
           <div className="bg-white p-4 rounded-2xl border-2 border-slate-200 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -996,14 +1027,13 @@ export default function ReportesYControl({ onVolver }) {
             </div>
           </div>
 
-          {/* Tabla Resumen de Liquidación con Valor Personalizable por Plato */}
           <div className="bg-white rounded-2xl border-2 border-slate-200 overflow-hidden">
             <div className="bg-slate-100 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
               <span className="font-extrabold text-[#0A1156] text-sm">
                 Liquidación Restaurante — {verTodoElViaje ? 'Todo el viaje' : fechaFiltro}
               </span>
               <span className="text-xs text-slate-500 font-semibold">
-                Escribe el valor de cada plato para calcular el total a pagar
+                Precios guardados en Supabase por viaje
               </span>
             </div>
             <div className="overflow-x-auto">
@@ -1027,12 +1057,16 @@ export default function ReportesYControl({ onVolver }) {
                           type="text"
                           inputMode="numeric"
                           value={f.valorUnitario ? String(f.valorUnitario) : ''}
-                          onChange={(e) => actualizarPrecioServicio(f.servicio, e.target.value)}
+                          onChange={(e) =>
+                            actualizarPrecioServicio(f.servicio, e.target.value)
+                          }
                           placeholder="Ej: 18000"
                           className="w-28 px-2.5 py-1.5 border-2 border-slate-300 rounded-lg text-sm font-bold text-[#0A1156]"
                         />
                       </td>
-                      <td className="p-3 text-center font-extrabold text-emerald-700">{f.si}</td>
+                      <td className="p-3 text-center font-extrabold text-emerald-700">
+                        {f.si}
+                      </td>
                       <td className="p-3 text-right font-extrabold text-emerald-800">
                         {formatoPesos(f.subtotalPagar)}
                       </td>
@@ -1064,7 +1098,37 @@ export default function ReportesYControl({ onVolver }) {
             </div>
           </div>
 
-          {/* Detalle Día por Día */}
+          {tokensUsados.length > 0 && (
+            <div className="bg-white rounded-2xl border-2 border-amber-200 p-4 space-y-2">
+              <h3 className="font-extrabold text-amber-900 text-sm">
+                🔓 Auditoría de Códigos de Permiso Usados ({tokensUsados.length})
+              </h3>
+              <div className="divide-y text-xs">
+                {tokensUsados.map((t) => {
+                  const pax = mapaPasajeros[t.usado_en_passenger_id]
+                  return (
+                    <div
+                      key={t.id}
+                      className="py-2 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div>
+                        <span className="font-black text-[#0A1156]">
+                          Código {t.codigo}
+                        </span>{' '}
+                        · Pasajero:{' '}
+                        <strong>{pax?.clients_crm?.nombre_completo || 'Sin asignar'}</strong>
+                      </div>
+                      <div className="text-slate-500">
+                        Creado por {t.creado_por || 'admin'} ·{' '}
+                        {new Date(t.created_at).toLocaleString('es-CO')}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="space-y-4">
             {reportePorDia.map((dia) => (
               <div
@@ -1082,7 +1146,9 @@ export default function ReportesYControl({ onVolver }) {
                       className="border-2 border-slate-100 rounded-xl p-3 space-y-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b">
-                        <span className="font-extrabold text-[#0A1156] text-sm">{b.servicio}</span>
+                        <span className="font-extrabold text-[#0A1156] text-sm">
+                          {b.servicio}
+                        </span>
                         <div className="flex gap-2 text-xs font-extrabold">
                           <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800">
                             🟢 Sí: {b.logsBloque.length}
@@ -1116,7 +1182,7 @@ export default function ReportesYControl({ onVolver }) {
                                       </div>
                                       <div className="text-[11px] text-slate-500">
                                         CC {crm.cedula || '-'}
-                                        {log.marcado_por?.startsWith('TOKEN:')
+                                        {log.marcado_por?.includes('TOKEN')
                                           ? ' · 🔓 Permiso'
                                           : ''}
                                       </div>
@@ -1150,7 +1216,8 @@ export default function ReportesYControl({ onVolver }) {
                                     {p.clients_crm?.nombre_completo}
                                   </div>
                                   <div className="text-[11px] text-slate-500">
-                                    CC {p.clients_crm?.cedula} · {p.bus_asignado || 'Sin bus'}
+                                    CC {p.clients_crm?.cedula} ·{' '}
+                                    {p.bus_asignado || 'Sin bus'}
                                   </div>
                                 </div>
                               ))}
@@ -1167,9 +1234,6 @@ export default function ReportesYControl({ onVolver }) {
         </div>
       )}
 
-      {/* =======================================================
-          PESTAÑA 2: PASAJEROS, SALDOS Y ESCARAPELAS
-         ======================================================= */}
       {pestana === 'PASAJEROS' && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -1272,7 +1336,9 @@ export default function ReportesYControl({ onVolver }) {
             {cargando ? (
               <p className="p-6 text-slate-500">Cargando pasajeros...</p>
             ) : pasajerosFiltrados.length === 0 ? (
-              <p className="p-6 text-slate-500">No hay pasajeros que coincidan con el filtro.</p>
+              <p className="p-6 text-slate-500">
+                No hay pasajeros que coincidan con el filtro.
+              </p>
             ) : (
               <div className="overflow-x-auto w-full">
                 <table className="w-full text-left text-sm min-w-[680px]">
@@ -1293,7 +1359,7 @@ export default function ReportesYControl({ onVolver }) {
                       <th className="p-3">Bus / Habitación</th>
                       <th className="p-3">Médico</th>
                       <th className="p-3">Saldo</th>
-                      <th className="p-3 text-center">Escarapela / WA</th>
+                      <th className="p-3 text-center">Acciones</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y">
@@ -1314,14 +1380,18 @@ export default function ReportesYControl({ onVolver }) {
                             />
                           </td>
                           <td className="p-3">
-                            <div className="font-bold text-slate-900">{crm.nombre_completo}</div>
+                            <div className="font-bold text-slate-900">
+                              {crm.nombre_completo}
+                            </div>
                             <div className="text-xs text-slate-500">
                               CC {crm.cedula}
                               {grupo ? ` · Familia ${grupo}` : ''}
                             </div>
                           </td>
                           <td className="p-3">
-                            <div className="font-semibold">{p.bus_asignado || 'Sin bus'}</div>
+                            <div className="font-semibold">
+                              {p.bus_asignado || 'Sin bus'}
+                            </div>
                             <div className="text-xs text-slate-500">
                               Hab: {p.habitacion || 'Por asignar'}
                             </div>
@@ -1357,6 +1427,13 @@ export default function ReportesYControl({ onVolver }) {
                             <div className="flex items-center justify-center gap-1.5">
                               <button
                                 type="button"
+                                onClick={() => setPasajeroEditar(p)}
+                                className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-200 hover:bg-slate-300 text-slate-800"
+                              >
+                                Editar
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => setPasajeroQr(p)}
                                 className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-purple-100 text-[#4C1D95]"
                               >
@@ -1387,9 +1464,6 @@ export default function ReportesYControl({ onVolver }) {
         </div>
       )}
 
-      {/* =======================================================
-          PESTAÑA 3: HORARIOS Y CÓDIGOS DE PERMISO
-         ======================================================= */}
       {pestana === 'HORARIOS' && (
         <div className="space-y-5">
           <div className="bg-white rounded-2xl border-2 border-purple-200 p-5 space-y-4">
@@ -1399,7 +1473,8 @@ export default function ReportesYControl({ onVolver }) {
                 Código de Permiso (Fuera de horario)
               </h3>
               <p className="text-xs text-slate-500 mt-1">
-                Si un pasajero llega tarde a comer y la cocina te llama, genera este código de 6 dígitos. Sirve para <strong>1 solo plato</strong> y vence en 5 minutos.
+                Si un pasajero llega tarde a comer y la cocina te llama, genera este código
+                de 6 dígitos. Sirve para <strong>1 solo plato</strong> y vence en 5 minutos.
               </p>
             </div>
 
@@ -1438,7 +1513,8 @@ export default function ReportesYControl({ onVolver }) {
                 Horarios de Alimentación de este Viaje
               </h3>
               <p className="text-xs text-slate-500 mt-1">
-                Si el bus se retrasa, ajusta la hora aquí y el escáner de la cocina se actualiza al instante.
+                Si el bus se retrasa, ajusta la hora aquí y el escáner de la cocina se
+                actualiza al instante.
               </p>
             </div>
 
@@ -1494,7 +1570,26 @@ export default function ReportesYControl({ onVolver }) {
         </div>
       )}
 
-      {/* Modal QR individual */}
+      {pasajeroEditar && (
+        <ModalEditarPasajero
+          pasajero={pasajeroEditar}
+          toursViaje={
+            Array.isArray(viajeActual?.excursiones_extras)
+              ? viajeActual.excursiones_extras.filter(Boolean)
+              : []
+          }
+          onCerrar={() => setPasajeroEditar(null)}
+          onGuardado={async () => {
+            setPasajeroEditar(null)
+            await cargarDatosViaje()
+            setAviso({
+              tipo: 'ok',
+              texto: 'Datos del pasajero actualizados en CRM y en el viaje.'
+            })
+          }}
+        />
+      )}
+
       {pasajeroQr && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl p-6 max-w-sm w-full text-center space-y-4 shadow-xl">
@@ -1541,15 +1636,17 @@ export default function ReportesYControl({ onVolver }) {
         </div>
       )}
 
-      {/* Modal WhatsApp */}
       {modalWhatsApp && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 overflow-y-auto">
           <div className="bg-white rounded-2xl p-5 max-w-lg w-full max-h-[90vh] overflow-y-auto space-y-4 shadow-xl">
-            <h3 className="text-xl font-extrabold text-[#0A1156]">Enviar pases por WhatsApp</h3>
+            <h3 className="text-xl font-extrabold text-[#0A1156]">
+              Enviar pases por WhatsApp
+            </h3>
             {modalWhatsApp.logPrevio && (
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
                 <div className="font-bold">
-                  Enviado: {new Date(modalWhatsApp.logPrevio.enviado_at).toLocaleString('es-CO')}
+                  Enviado:{' '}
+                  {new Date(modalWhatsApp.logPrevio.enviado_at).toLocaleString('es-CO')}
                 </div>
                 <label className="inline-flex items-center gap-2 font-extrabold cursor-pointer">
                   <input
@@ -1623,7 +1720,6 @@ export default function ReportesYControl({ onVolver }) {
         </div>
       )}
 
-      {/* Modal Impresión PDF Escarapelas */}
       {modalImpresion && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50 modal-impresion-escarapelas">
           <div className="bg-white rounded-2xl p-6 max-w-5xl w-full max-h-[92vh] overflow-y-auto space-y-4">
