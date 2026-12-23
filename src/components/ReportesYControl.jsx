@@ -70,6 +70,14 @@ function claveLocalStorage(viajeId) {
   return `asoaturs_wa_logs_${viajeId}`
 }
 
+function clavePreciosStorage(viajeId) {
+  return `asoaturs_precios_${viajeId}`
+}
+
+function formatoPesos(valor) {
+  return `$${Number(valor || 0).toLocaleString('es-CO')}`
+}
+
 function escapeHtml(str) {
   return String(str || '')
     .replace(/&/g, '&amp;')
@@ -154,10 +162,11 @@ export default function ReportesYControl({ onVolver }) {
   const [cargando, setCargando] = useState(true)
   const [aviso, setAviso] = useState(null)
 
-  // Pestaña 1: Consumos y Liquidación
+  // Pestaña 1: Consumos, Precios y Liquidación
   const [fechaFiltro, setFechaFiltro] = useState(fechaColombiaIso())
   const [verTodoElViaje, setVerTodoElViaje] = useState(false)
   const [servicioFiltro, setServicioFiltro] = useState('TODOS')
+  const [precios, setPrecios] = useState({})
 
   // Pestaña 2: Pasajeros, Saldos y Escarapelas
   const [busFiltro, setBusFiltro] = useState('TODOS')
@@ -209,6 +218,33 @@ export default function ReportesYControl({ onVolver }) {
     }
   }, [viajeActual])
 
+  // Cargar precios guardados de este viaje
+  useEffect(() => {
+    if (!viajeId) {
+      setPrecios({})
+      return
+    }
+    try {
+      const guardados = JSON.parse(localStorage.getItem(clavePreciosStorage(viajeId)) || '{}')
+      setPrecios(guardados && typeof guardados === 'object' ? guardados : {})
+    } catch (_) {
+      setPrecios({})
+    }
+  }, [viajeId])
+
+  const actualizarPrecioServicio = (servicio, valorRaw) => {
+    const limpio = Number(String(valorRaw || '').replace(/\D/g, '')) || 0
+    setPrecios((prev) => {
+      const siguiente = { ...prev, [servicio]: limpio }
+      try {
+        if (viajeId) {
+          localStorage.setItem(clavePreciosStorage(viajeId), JSON.stringify(siguiente))
+        }
+      } catch (_) {}
+      return siguiente
+    })
+  }
+
   const cargarDatosViaje = useCallback(async () => {
     if (!viajeId) return
 
@@ -258,7 +294,6 @@ export default function ReportesYControl({ onVolver }) {
     }
     setEnviosGrupo(mapaCombinado)
 
-    // Siempre cargamos todos los logs del viaje para poder filtrar rápido sin perder datos
     const { data: logsData } = await supabase
       .from('trip_service_logs')
       .select('id, passenger_id, fecha, categoria, servicio, marcado_por, marcado_at')
@@ -274,7 +309,7 @@ export default function ReportesYControl({ onVolver }) {
     setTokenActivo(null)
   }, [cargarDatosViaje])
 
-  // --- Cálculos Pestaña 1 (Consumos y Liquidación) ---
+  // --- Cálculos Pestaña 1 (Consumos y Liquidación con Precios) ---
   const opcionesServicio = useMemo(() => {
     const tours = Array.isArray(viajeActual?.excursiones_extras)
       ? viajeActual.excursiones_extras.filter(Boolean).map((t) => String(t).trim().toUpperCase())
@@ -305,7 +340,6 @@ export default function ReportesYControl({ onVolver }) {
     return m
   }, [pasajeros])
 
-  // Estructura completa: día -> servicios -> { reclamaron, noReclamaron }
   const reportePorDia = useMemo(() => {
     return fechasActivas.map((fecha) => {
       const bloques = serviciosActivos.map((srv) => {
@@ -325,7 +359,6 @@ export default function ReportesYControl({ onVolver }) {
     })
   }, [fechasActivas, serviciosActivos, logs, pasajeros])
 
-  // Resumen acumulado para hacer cuentas con el restaurante
   const resumenLiquidacion = useMemo(() => {
     const filas = serviciosActivos.map((srv) => {
       const srvUpper = String(srv).toUpperCase()
@@ -338,14 +371,24 @@ export default function ReportesYControl({ onVolver }) {
           no += b.noReclamaron.length
         }
       })
-      return { servicio: srvUpper, si, no }
+      const valorUnitario = Number(precios[srvUpper] || 0)
+      return {
+        servicio: srvUpper,
+        valorUnitario,
+        si,
+        no,
+        subtotalPagar: si * valorUnitario,
+        subtotalNoComieron: no * valorUnitario
+      }
     })
     const totalSi = filas.reduce((acc, f) => acc + f.si, 0)
     const totalNo = filas.reduce((acc, f) => acc + f.no, 0)
-    return { filas, totalSi, totalNo }
-  }, [serviciosActivos, reportePorDia])
+    const granTotalPagar = filas.reduce((acc, f) => acc + f.subtotalPagar, 0)
+    const granTotalNoComieron = filas.reduce((acc, f) => acc + f.subtotalNoComieron, 0)
+    return { filas, totalSi, totalNo, granTotalPagar, granTotalNoComieron }
+  }, [serviciosActivos, reportePorDia, precios])
 
-  // Generador de Acta / PDF en ventana limpia (evita PDF en blanco)
+  // Generador de Acta / PDF con valores a pagar y detalle día por día
   const imprimirActaPdf = () => {
     const ventana = window.open('', '_blank', 'width=960,height=720')
     if (!ventana) {
@@ -365,8 +408,11 @@ export default function ReportesYControl({ onVolver }) {
         (f) => `
         <tr>
           <td><strong>${escapeHtml(f.servicio)}</strong></td>
+          <td style="text-align:right;">${formatoPesos(f.valorUnitario)}</td>
           <td style="text-align:center;color:#047857;font-weight:bold;">${f.si}</td>
+          <td style="text-align:right;color:#047857;font-weight:bold;">${formatoPesos(f.subtotalPagar)}</td>
           <td style="text-align:center;color:#b91c1c;">${f.no}</td>
+          <td style="text-align:right;color:#b91c1c;">${formatoPesos(f.subtotalNoComieron)}</td>
         </tr>`
       )
       .join('')
@@ -450,9 +496,9 @@ export default function ReportesYControl({ onVolver }) {
           h1 { margin: 0; color: #0A1156; font-size: 20px; }
           .sub { color: #475569; font-size: 13px; margin: 4px 0 16px 0; }
           table { width: 100%; border-collapse: collapse; margin-bottom: 18px; }
-          th, td { border: 1px solid #cbd5e1; padding: 8px; font-size: 13px; text-align: left; }
+          th, td { border: 1px solid #cbd5e1; padding: 8px; font-size: 12px; text-align: left; }
           th { background: #f1f5f9; color: #0A1156; }
-          .totales { background: #eef2ff; font-weight: bold; }
+          .totales { background: #eef2ff; font-weight: bold; font-size: 13px; }
           @media print { body { margin: 12px; } }
         </style>
       </head>
@@ -468,16 +514,21 @@ export default function ReportesYControl({ onVolver }) {
           <thead>
             <tr>
               <th>Servicio</th>
-              <th style="text-align:center;">Total Entregados (A Pagar)</th>
-              <th style="text-align:center;">No Reclamados</th>
+              <th style="text-align:right;">Valor Unit.</th>
+              <th style="text-align:center;">Sí Comieron</th>
+              <th style="text-align:right;">Total a Pagar</th>
+              <th style="text-align:center;">No Comieron</th>
+              <th style="text-align:right;">Valor No Consumido</th>
             </tr>
           </thead>
           <tbody>
             ${filasResumenHtml}
             <tr class="totales">
-              <td>GRAN TOTAL</td>
+              <td colspan="2">GRAN TOTAL</td>
               <td style="text-align:center;color:#047857;">${resumenLiquidacion.totalSi}</td>
+              <td style="text-align:right;color:#047857;">${formatoPesos(resumenLiquidacion.granTotalPagar)}</td>
               <td style="text-align:center;color:#b91c1c;">${resumenLiquidacion.totalNo}</td>
+              <td style="text-align:right;color:#b91c1c;">${formatoPesos(resumenLiquidacion.granTotalNoComieron)}</td>
             </tr>
           </tbody>
         </table>
@@ -916,7 +967,6 @@ export default function ReportesYControl({ onVolver }) {
               </button>
             </div>
 
-            {/* Filtro de Servicios */}
             <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
               <button
                 type="button"
@@ -946,35 +996,67 @@ export default function ReportesYControl({ onVolver }) {
             </div>
           </div>
 
-          {/* Tabla Resumen de Liquidación (Cuentas) */}
+          {/* Tabla Resumen de Liquidación con Valor Personalizable por Plato */}
           <div className="bg-white rounded-2xl border-2 border-slate-200 overflow-hidden">
-            <div className="bg-slate-100 px-4 py-3 font-extrabold text-[#0A1156] text-sm">
-              Resumen de Cuentas — {verTodoElViaje ? 'Todo el viaje' : fechaFiltro}
+            <div className="bg-slate-100 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-extrabold text-[#0A1156] text-sm">
+                Liquidación Restaurante — {verTodoElViaje ? 'Todo el viaje' : fechaFiltro}
+              </span>
+              <span className="text-xs text-slate-500 font-semibold">
+                Escribe el valor de cada plato para calcular el total a pagar
+              </span>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+              <table className="w-full text-left text-sm min-w-[660px]">
                 <thead className="border-b bg-slate-50 text-slate-600 text-xs uppercase">
                   <tr>
                     <th className="p-3">Servicio</th>
-                    <th className="p-3 text-center">🟢 Entregados (A pagar)</th>
-                    <th className="p-3 text-center">🔴 No reclamados</th>
+                    <th className="p-3">Valor por Plato ($)</th>
+                    <th className="p-3 text-center">🟢 Sí Comieron</th>
+                    <th className="p-3 text-right">Total a Pagar</th>
+                    <th className="p-3 text-center">🔴 No Comieron</th>
+                    <th className="p-3 text-right">Valor No Consumido</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
                   {resumenLiquidacion.filas.map((f) => (
                     <tr key={f.servicio}>
                       <td className="p-3 font-bold text-[#0A1156]">{f.servicio}</td>
+                      <td className="p-3">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={f.valorUnitario ? String(f.valorUnitario) : ''}
+                          onChange={(e) => actualizarPrecioServicio(f.servicio, e.target.value)}
+                          placeholder="Ej: 18000"
+                          className="w-28 px-2.5 py-1.5 border-2 border-slate-300 rounded-lg text-sm font-bold text-[#0A1156]"
+                        />
+                      </td>
                       <td className="p-3 text-center font-extrabold text-emerald-700">{f.si}</td>
+                      <td className="p-3 text-right font-extrabold text-emerald-800">
+                        {formatoPesos(f.subtotalPagar)}
+                      </td>
                       <td className="p-3 text-center font-bold text-red-700">{f.no}</td>
+                      <td className="p-3 text-right font-bold text-red-700">
+                        {formatoPesos(f.subtotalNoComieron)}
+                      </td>
                     </tr>
                   ))}
                   <tr className="bg-purple-50 font-black">
-                    <td className="p-3 text-[#0A1156]">GRAN TOTAL</td>
+                    <td colSpan={2} className="p-3 text-[#0A1156]">
+                      GRAN TOTAL
+                    </td>
                     <td className="p-3 text-center text-emerald-800 text-base">
                       {resumenLiquidacion.totalSi}
                     </td>
+                    <td className="p-3 text-right text-emerald-800 text-base">
+                      {formatoPesos(resumenLiquidacion.granTotalPagar)}
+                    </td>
                     <td className="p-3 text-center text-red-800 text-base">
                       {resumenLiquidacion.totalNo}
+                    </td>
+                    <td className="p-3 text-right text-red-800 text-base">
+                      {formatoPesos(resumenLiquidacion.granTotalNoComieron)}
                     </td>
                   </tr>
                 </tbody>
@@ -982,7 +1064,7 @@ export default function ReportesYControl({ onVolver }) {
             </div>
           </div>
 
-          {/* Detalle Día por Día: Quién comió y quién no */}
+          {/* Detalle Día por Día */}
           <div className="space-y-4">
             {reportePorDia.map((dia) => (
               <div
@@ -1012,7 +1094,6 @@ export default function ReportesYControl({ onVolver }) {
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-                        {/* Sí reclamaron */}
                         <div>
                           <div className="text-xs font-extrabold text-emerald-800 uppercase mb-1.5">
                             Sí reclamaron ({b.logsBloque.length})
@@ -1053,7 +1134,6 @@ export default function ReportesYControl({ onVolver }) {
                           )}
                         </div>
 
-                        {/* No reclamaron */}
                         <div>
                           <div className="text-xs font-extrabold text-red-800 uppercase mb-1.5">
                             No reclamaron ({b.noReclamaron.length})
