@@ -2,28 +2,22 @@ import { QRCodeSVG } from 'qrcode.react'
 import QRCodeLib from 'qrcode'
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
-import EscanerQrCamara from './EscanerQrCamara'
+import PantallaEscaner from './PantallaEscaner'
 import {
-  AlertTriangle,
   ArrowLeft,
   Bus,
+  Camera,
   CheckCircle2,
-  Compass,
   Copy,
   DollarSign,
   Download,
   Hotel,
   MessageCircle,
   Printer,
-  QrCode,
   Search,
   Share2,
-  Users,
-  Utensils,
-  XCircle
+  Users
 } from 'lucide-react'
-
-const SERVICIOS_COMIDA = ['DESAYUNO', 'REFRIGERIO', 'ALMUERZO', 'CENA']
 
 function normalizarTelefonoCo(raw) {
   const digits = String(raw || '').replace(/\D/g, '')
@@ -124,12 +118,10 @@ export default function ViajesDeHoy({ onVolver }) {
   const [serviceLogs, setServiceLogs] = useState([])
   const [fechaOperacion, setFechaOperacion] = useState(hoyIso)
   const [modoOperacion, setModoOperacion] = useState({ categoria: 'BUS', servicio: 'BUS' })
-  const [soloFaltantes, setSoloFaltantes] = useState(false)
+  const [vistaEscaner, setVistaEscaner] = useState(false)
 
   const [busFiltro, setBusFiltro] = useState('TODOS')
   const [busqueda, setBusqueda] = useState('')
-  const [qrInput, setQrInput] = useState('')
-  const [camaraActiva, setCamaraActiva] = useState(false)
   const [cargando, setCargando] = useState(true)
   const [aviso, setAviso] = useState(null)
   const [pasajeroQr, setPasajeroQr] = useState(null)
@@ -239,7 +231,6 @@ export default function ViajesDeHoy({ onVolver }) {
     cargarPasajeros(viajeId)
     setSeleccionadosQr([])
     setModoOperacion({ categoria: 'BUS', servicio: 'BUS' })
-    setSoloFaltantes(false)
   }, [viajeId, cargarPasajeros])
 
   useEffect(() => {
@@ -299,46 +290,11 @@ export default function ViajesDeHoy({ onVolver }) {
     )
   }
 
-  const estaCumplidoModo = useCallback(
-    (pasajero) => {
-      if (modoOperacion.categoria === 'BUS') {
-        return Boolean(pasajero.check_in)
-      }
-      return Boolean(
-        mapaLogs[claveServicio(modoOperacion.categoria, modoOperacion.servicio, pasajero.id)]
-      )
-    },
-    [modoOperacion, mapaLogs]
-  )
-
-  const pasajerosElegiblesModo = useMemo(() => {
-    if (modoOperacion.categoria === 'TOUR') {
-      return pasajeros.filter((p) => pasajeroTieneTour(p, modoOperacion.servicio))
-    }
-    return pasajeros
-  }, [pasajeros, modoOperacion])
-
-  const conteoModo = useMemo(() => {
-    const total = pasajerosElegiblesModo.length
-    const listos = pasajerosElegiblesModo.filter((p) => estaCumplidoModo(p)).length
-    return {
-      total,
-      listos,
-      faltantes: Math.max(0, total - listos)
-    }
-  }, [pasajerosElegiblesModo, estaCumplidoModo])
-
   const pasajerosFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase()
     return pasajeros.filter((p) => {
       const busOk = busFiltro === 'TODOS' || (p.bus_asignado || 'Sin bus') === busFiltro
       if (!busOk) return false
-      if (modoOperacion.categoria === 'TOUR' && !pasajeroTieneTour(p, modoOperacion.servicio)) {
-        return false
-      }
-      if (soloFaltantes && estaCumplidoModo(p)) {
-        return false
-      }
       if (!q) return true
       const nombre = (p.clients_crm?.nombre_completo || '').toLowerCase()
       const cedula = (p.clients_crm?.cedula || '').toLowerCase()
@@ -351,7 +307,7 @@ export default function ViajesDeHoy({ onVolver }) {
         grupo.includes(q)
       )
     })
-  }, [pasajeros, busFiltro, busqueda, modoOperacion, soloFaltantes, estaCumplidoModo])
+  }, [pasajeros, busFiltro, busqueda])
 
   const metricas = useMemo(() => {
     const total = pasajeros.length
@@ -378,7 +334,7 @@ export default function ViajesDeHoy({ onVolver }) {
       .eq('id', pasajero.id)
 
     if (error) {
-      setAviso({ tipo: 'error', texto: 'No se pudo actualizar el check-in. Intenta de nuevo.' })
+      setAviso({ tipo: 'error', texto: 'No se pudo actualizar el check-in.' })
       await cargarPasajeros(viajeId)
       return
     }
@@ -402,7 +358,7 @@ export default function ViajesDeHoy({ onVolver }) {
     })
   }
 
-  const toggleServicioPasajero = async (pasajero, categoria, servicio, desdeEscaner = false) => {
+  const registrarServicioDesdeEscaner = async (pasajero, categoria, servicio) => {
     const crm = pasajero.clients_crm || {}
     const key = claveServicio(categoria, servicio, pasajero.id)
     const existente = mapaLogs[key]
@@ -410,38 +366,19 @@ export default function ViajesDeHoy({ onVolver }) {
     if (categoria === 'TOUR' && !pasajeroTieneTour(pasajero, servicio)) {
       setAviso({
         tipo: 'error',
-        texto: `❌ SERVICIO NO INCLUIDO — ${crm.nombre_completo || 'Pasajero'} no tiene asignado "${servicio}".`
+        texto: `❌ SERVICIO NO INCLUIDO — ${crm.nombre_completo || 'Pasajero'} no compró "${servicio}".`
       })
       return
     }
 
     if (existente) {
-      if (desdeEscaner) {
-        const hora = new Date(existente.marcado_at).toLocaleTimeString('es-CO', {
-          hour: '2-digit',
-          minute: '2-digit'
-        })
-        setAviso({
-          tipo: 'error',
-          texto: `❌ RECLAMO DUPLICADO — ${crm.nombre_completo || 'Pasajero'} ya reclamo ${servicio} hoy a las ${hora}.`
-        })
-        return
-      }
-
-      const { error } = await supabase
-        .from('trip_service_logs')
-        .delete()
-        .eq('id', existente.id)
-
-      if (error) {
-        setAviso({ tipo: 'error', texto: 'No se pudo deshacer el registro. Intenta de nuevo.' })
-        return
-      }
-
-      setServiceLogs((prev) => prev.filter((item) => item.id !== existente.id))
+      const hora = new Date(existente.marcado_at).toLocaleTimeString('es-CO', {
+        hour: '2-digit',
+        minute: '2-digit'
+      })
       setAviso({
-        tipo: 'ok',
-        texto: `Se quito el registro de ${servicio} para ${crm.nombre_completo || 'Pasajero'}.`
+        tipo: 'error',
+        texto: `❌ RECLAMO DUPLICADO — ${crm.nombre_completo || 'Pasajero'} ya reclamó ${servicio} a las ${hora}.`
       })
       return
     }
@@ -466,12 +403,12 @@ export default function ViajesDeHoy({ onVolver }) {
       if (error.code === '23505') {
         setAviso({
           tipo: 'error',
-          texto: `❌ RECLAMO DUPLICADO — ${crm.nombre_completo || 'Pasajero'} ya reclamo ${servicio} hoy.`
+          texto: `❌ RECLAMO DUPLICADO — ${crm.nombre_completo || 'Pasajero'} ya reclamó ${servicio} hoy.`
         })
         await cargarServiceLogs(viajeId, fechaOperacion)
         return
       }
-      setAviso({ tipo: 'error', texto: 'No se pudo guardar el registro en Supabase.' })
+      setAviso({ tipo: 'error', texto: 'No se pudo guardar el registro.' })
       return
     }
 
@@ -482,7 +419,7 @@ export default function ViajesDeHoy({ onVolver }) {
       tipo: tieneAlergia ? 'alerta' : 'ok',
       texto: `✅ AUTORIZADO (${servicio}) — ${crm.nombre_completo || 'Pasajero'}`,
       detalles: [
-        tieneAlergia ? `⚠️ ATENCION COCINA / ALERGIA: ${crm.alergias}` : null,
+        tieneAlergia ? `⚠️ ATENCIÓN COCINA / ALERGIA: ${crm.alergias}` : null,
         crm.rh ? `RH: ${crm.rh}` : null
       ].filter(Boolean)
     })
@@ -502,7 +439,7 @@ export default function ViajesDeHoy({ onVolver }) {
       if (!encontrado) {
         setAviso({
           tipo: 'error',
-          texto: `❌ NO PERTENECE A ESTE VIAJE — No se encontro pasajero con codigo "${codigoCrudo}".`
+          texto: `❌ NO PERTENECE A ESTE VIAJE — Código "${codigoCrudo}" no encontrado.`
         })
         return
       }
@@ -510,22 +447,15 @@ export default function ViajesDeHoy({ onVolver }) {
       if (modoOperacion.categoria === 'BUS') {
         await toggleCheckIn(encontrado, true)
       } else {
-        await toggleServicioPasajero(
+        await registrarServicioDesdeEscaner(
           encontrado,
           modoOperacion.categoria,
-          modoOperacion.servicio,
-          true
+          modoOperacion.servicio
         )
       }
-      setQrInput('')
     },
     [pasajeros, viajeId, modoOperacion, fechaOperacion, mapaLogs]
   )
-
-  const procesarQr = async (e) => {
-    e.preventDefault()
-    await procesarCodigoQr(qrInput)
-  }
 
   const marcarSaldoPagado = async (pasajero) => {
     const pagado = !pasajero.saldo_pagado
@@ -546,7 +476,7 @@ export default function ViajesDeHoy({ onVolver }) {
       .eq('id', pasajero.id)
 
     if (error) {
-      setAviso({ tipo: 'error', texto: 'No se pudo actualizar el saldo. Intenta de nuevo.' })
+      setAviso({ tipo: 'error', texto: 'No se pudo actualizar el saldo.' })
       await cargarPasajeros(viajeId)
     }
   }
@@ -589,10 +519,10 @@ export default function ViajesDeHoy({ onVolver }) {
       }
       setAviso({
         tipo: 'ok',
-        texto: `Se descargaron ${integrantes.length} escarapela(s) en PNG para adjuntar en WhatsApp.`
+        texto: `Se descargaron ${integrantes.length} escarapela(s) en PNG.`
       })
     } catch (_) {
-      setAviso({ tipo: 'error', texto: 'No se pudo generar la imagen PNG de la escarapela.' })
+      setAviso({ tipo: 'error', texto: 'No se pudo generar la imagen PNG.' })
     } finally {
       setGenerandoPng(false)
     }
@@ -621,7 +551,7 @@ export default function ViajesDeHoy({ onVolver }) {
             normalizarTelefonoCo(telefonoDestino)
           )
         }
-        setAviso({ tipo: 'ok', texto: 'Escarapelas compartidas y envio registrado.' })
+        setAviso({ tipo: 'ok', texto: 'Escarapelas compartidas y envío registrado.' })
       } else {
         await descargarEscarapelasPng(integrantes)
       }
@@ -665,8 +595,7 @@ export default function ViajesDeHoy({ onVolver }) {
       `ASOATURS Pass - ${viajeActual?.nombre || 'Viaje'}`,
       grupo ? `Grupo familiar: ${grupo}` : 'Pase de abordaje',
       'Pases del adulto responsable y acompanantes/menores:',
-      ...lineas,
-      'Adjunta las imagenes PNG descargadas si quieres enviar el QR grafico.'
+      ...lineas
     ].join('\n')
 
     const logPrevio = enviosGrupo[keyRegistro] || null
@@ -703,7 +632,7 @@ export default function ViajesDeHoy({ onVolver }) {
     const { data: userData } = await supabase.auth.getUser()
     const enviadoPor = userData?.user?.email || null
 
-    const { error } = await supabase.from('whatsapp_group_logs').upsert(
+    await supabase.from('whatsapp_group_logs').upsert(
       {
         trip_id: viajeId,
         grupo_familiar: keyRegistro,
@@ -713,14 +642,6 @@ export default function ViajesDeHoy({ onVolver }) {
       },
       { onConflict: 'trip_id,grupo_familiar' }
     )
-
-    if (error) {
-      setAviso({
-        tipo: 'error',
-        texto:
-          'Se marco WA Enviado en este equipo, pero fallo el guardado en la nube. Revisa la tabla whatsapp_group_logs.'
-      })
-    }
   }
 
   const enviarPorWhatsApp = async () => {
@@ -742,12 +663,6 @@ export default function ViajesDeHoy({ onVolver }) {
       : `https://wa.me/?text=${encoded}`
     window.open(url, '_blank', 'noopener,noreferrer')
     setModalWhatsApp(null)
-    setAviso({
-      tipo: 'ok',
-      texto: modalWhatsApp.grupo
-        ? `Envio registrado para el grupo "${modalWhatsApp.grupo}".`
-        : 'Envio registrado para el pasajero.'
-    })
   }
 
   const copiarMensajeWhatsApp = async () => {
@@ -756,41 +671,52 @@ export default function ViajesDeHoy({ onVolver }) {
       if (modalWhatsApp) {
         await registrarEnvioGrupo(modalWhatsApp.keyRegistro, normalizarTelefonoCo(telefonoDestino))
       }
-      setAviso({ tipo: 'ok', texto: 'Mensaje copiado y envio registrado.' })
+      setAviso({ tipo: 'ok', texto: 'Mensaje copiado y envío registrado.' })
     } catch (_) {
       setAviso({ tipo: 'error', texto: 'No se pudo copiar el mensaje.' })
     }
   }
 
-  const etiquetaModoActivo =
-    modoOperacion.categoria === 'BUS'
-      ? 'Abordaje Bus'
-      : modoOperacion.categoria === 'COMIDA'
-      ? `Comida: ${modoOperacion.servicio}`
-      : `Tour: ${modoOperacion.servicio}`
+  // Si está abierto el Escáner, mostrar únicamente esa pantalla limpia
+  if (vistaEscaner) {
+    return (
+      <PantallaEscaner
+        viajeActual={viajeActual}
+        pasajeros={pasajeros}
+        mapaLogs={mapaLogs}
+        fechaOperacion={fechaOperacion}
+        onCambiarFecha={setFechaOperacion}
+        modoOperacion={modoOperacion}
+        onCambiarModo={setModoOperacion}
+        toursDisponibles={toursDisponibles}
+        onProcesarCodigo={procesarCodigoQr}
+        aviso={aviso}
+        onVolver={() => {
+          setAviso(null)
+          setVistaEscaner(false)
+        }}
+      />
+    )
+  }
 
   return (
     <div className="w-full max-w-full min-w-0 overflow-x-hidden space-y-5">
-      {/* Encabezado: Volver + Selector de Viaje */}
+      {/* Encabezado limpio */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 min-w-0">
         <button
           type="button"
           onClick={onVolver}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold rounded-xl text-base sm:text-lg transition shrink-0"
+          className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold rounded-xl text-base shrink-0"
         >
           <ArrowLeft className="w-5 h-5" />
-          Volver al Menu Principal
+          Volver al Menú
         </button>
 
         <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto min-w-0">
-          <label htmlFor="select-viaje" className="text-sm font-bold text-slate-600 shrink-0">
-            Viaje:
-          </label>
           <select
-            id="select-viaje"
             value={viajeId}
             onChange={(e) => setViajeId(e.target.value)}
-            className="block w-full md:w-[340px] max-w-full min-w-0 truncate px-3.5 py-2.5 bg-white border-2 border-slate-300 rounded-xl font-bold text-sm sm:text-base text-[#0A1156]"
+            className="block w-full md:w-[320px] max-w-full min-w-0 truncate px-3.5 py-2.5 bg-white border-2 border-slate-300 rounded-xl font-bold text-sm sm:text-base text-[#0A1156]"
           >
             {viajes.map((v) => (
               <option key={v.id} value={v.id}>
@@ -798,320 +724,138 @@ export default function ViajesDeHoy({ onVolver }) {
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAviso(null)
+              setVistaEscaner(true)
+            }}
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#4C1D95] hover:bg-purple-900 text-white font-extrabold rounded-xl text-sm sm:text-base shadow shrink-0"
+          >
+            <Camera className="w-5 h-5" />
+            Abrir Escáner
+          </button>
         </div>
       </div>
 
-      {/* KPIs Generales */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 min-w-0">
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border-2 border-slate-200 min-w-0">
-          <div className="flex items-center gap-2 text-slate-500 text-xs sm:text-sm font-bold truncate">
+      {/* KPIs */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 min-w-0">
+        <div className="bg-white p-4 rounded-2xl border-2 border-slate-200 min-w-0">
+          <div className="flex items-center gap-1.5 text-slate-500 text-xs font-bold truncate">
             <Users className="w-4 h-4 text-[#4C1D95] shrink-0" />
-            <span className="truncate">Conteo a Bordo</span>
+            <span className="truncate">A Bordo</span>
           </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-[#0A1156] mt-1 truncate">
+          <div className="text-2xl font-extrabold text-[#0A1156] mt-1">
             {metricas.abordaron} / {metricas.total}
           </div>
         </div>
 
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border-2 border-slate-200 min-w-0">
-          <div className="flex items-center gap-2 text-slate-500 text-xs sm:text-sm font-bold truncate">
+        <div className="bg-white p-4 rounded-2xl border-2 border-slate-200 min-w-0">
+          <div className="flex items-center gap-1.5 text-slate-500 text-xs font-bold truncate">
             <Bus className="w-4 h-4 text-[#0095C8] shrink-0" />
-            <span className="truncate">Faltantes Bus</span>
+            <span className="truncate">Faltan Bus</span>
           </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-amber-600 mt-1 truncate">
+          <div className="text-2xl font-extrabold text-amber-600 mt-1">
             {Math.max(0, metricas.total - metricas.abordaron)}
           </div>
         </div>
 
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border-2 border-slate-200 min-w-0">
-          <div className="flex items-center gap-2 text-slate-500 text-xs sm:text-sm font-bold truncate">
+        <div className="bg-white p-4 rounded-2xl border-2 border-slate-200 min-w-0">
+          <div className="flex items-center gap-1.5 text-slate-500 text-xs font-bold truncate">
             <Hotel className="w-4 h-4 text-emerald-600 shrink-0" />
             <span className="truncate">Habitaciones</span>
           </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-[#0A1156] mt-1 truncate">
+          <div className="text-2xl font-extrabold text-[#0A1156] mt-1">
             {metricas.habitaciones}
           </div>
         </div>
 
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border-2 border-slate-200 min-w-0">
-          <div className="flex items-center gap-2 text-slate-500 text-xs sm:text-sm font-bold truncate">
+        <div className="bg-white p-4 rounded-2xl border-2 border-slate-200 min-w-0">
+          <div className="flex items-center gap-1.5 text-slate-500 text-xs font-bold truncate">
             <DollarSign className="w-4 h-4 text-purple-700 shrink-0" />
-            <span className="truncate">Saldo por Cobrar</span>
+            <span className="truncate">Por Cobrar</span>
           </div>
-          <div className="text-xl sm:text-2xl font-extrabold text-[#4C1D95] mt-1 truncate">
+          <div className="text-xl font-extrabold text-[#4C1D95] mt-1 truncate">
             ${metricas.saldoTotal.toLocaleString('es-CO')}
           </div>
         </div>
       </div>
 
-      {/* Control Operativo: Bus, Comidas (con Refrigerio) y Tours */}
-      <div className="bg-white p-4 sm:p-6 rounded-2xl border-2 border-slate-200 space-y-4 min-w-0">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
-          <div>
-            <h2 className="text-base sm:text-lg font-extrabold text-[#0A1156]">
-              ¿Qué servicio estás controlando ahora?
-            </h2>
-            <p className="text-xs text-slate-500">
-              Lo que escanees o marques abajo se guardará en <strong>{etiquetaModoActivo}</strong>.
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <label htmlFor="fecha-op" className="text-xs font-bold text-slate-600">
-              Día:
-            </label>
-            <input
-              id="fecha-op"
-              type="date"
-              value={fechaOperacion}
-              onChange={(e) => setFechaOperacion(e.target.value)}
-              className="px-3 py-1.5 border-2 border-slate-300 rounded-xl text-sm font-bold text-[#0A1156]"
-            />
-          </div>
+      {aviso && (
+        <div
+          className={`px-4 py-3 rounded-xl font-bold text-sm flex items-center gap-2 ${
+            aviso.tipo === 'ok'
+              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+              : 'bg-red-50 text-red-800 border border-red-200'
+          }`}
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{aviso.texto}</span>
         </div>
+      )}
 
-        {/* Botones de Bus + Comidas */}
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setModoOperacion({ categoria: 'BUS', servicio: 'BUS' })
-              setSoloFaltantes(false)
-            }}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition ${
-              modoOperacion.categoria === 'BUS'
-                ? 'bg-[#0A1156] text-white shadow'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            <Bus className="w-4 h-4" />
-            Bus (Check-In)
-          </button>
-
-          {SERVICIOS_COMIDA.map((comida) => {
-            const activo =
-              modoOperacion.categoria === 'COMIDA' && modoOperacion.servicio === comida
-            return (
-              <button
-                key={comida}
-                type="button"
-                onClick={() => {
-                  setModoOperacion({ categoria: 'COMIDA', servicio: comida })
-                  setSoloFaltantes(false)
-                }}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition ${
-                  activo
-                    ? 'bg-[#4C1D95] text-white shadow'
-                    : 'bg-purple-50 text-[#4C1D95] hover:bg-purple-100'
-                }`}
-              >
-                <Utensils className="w-4 h-4" />
-                {comida}
-              </button>
-            )
-          })}
-        </div>
-
-        {/* Botones de Tours / Entradas del viaje */}
-        {toursDisponibles.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <span className="text-xs font-extrabold uppercase text-slate-500 flex items-center gap-1">
-              <Compass className="w-3.5 h-3.5" />
-              Tours / Entradas:
-            </span>
-            {toursDisponibles.map((tour) => {
-              const activo =
-                modoOperacion.categoria === 'TOUR' && modoOperacion.servicio === tour
-              return (
-                <button
-                  key={tour}
-                  type="button"
-                  onClick={() => {
-                    setModoOperacion({ categoria: 'TOUR', servicio: tour })
-                    setSoloFaltantes(false)
-                  }}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-extrabold transition ${
-                    activo
-                      ? 'bg-sky-600 text-white shadow'
-                      : 'bg-sky-50 text-sky-800 hover:bg-sky-100'
-                  }`}
-                >
-                  {tour}
-                </button>
-              )
-            })}
-          </div>
-        )}
-
-        {/* Contadores en vivo Verde / Rojo del servicio activo */}
-        <div className="grid grid-cols-2 gap-3 pt-1">
-          <div className="rounded-xl bg-emerald-50 border-2 border-emerald-200 p-3 flex items-center justify-between">
-            <div>
-              <div className="text-xs font-bold text-emerald-800 uppercase">🟢 Listos</div>
-              <div className="text-2xl font-extrabold text-emerald-700">
-                {conteoModo.listos} / {conteoModo.total}
-              </div>
-            </div>
-            <CheckCircle2 className="w-7 h-7 text-emerald-500 shrink-0" />
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setSoloFaltantes((prev) => !prev)}
-            className={`rounded-xl border-2 p-3 flex items-center justify-between text-left transition ${
-              soloFaltantes
-                ? 'bg-red-600 border-red-700 text-white'
-                : 'bg-red-50 border-red-200 text-red-800 hover:bg-red-100'
-            }`}
-          >
-            <div>
-              <div className="text-xs font-bold uppercase">
-                🔴 Faltan {soloFaltantes ? '(Filtrado)' : '(Tocar para ver)'}
-              </div>
-              <div className="text-2xl font-extrabold">{conteoModo.faltantes}</div>
-            </div>
-            <AlertTriangle
-              className={`w-7 h-7 shrink-0 ${soloFaltantes ? 'text-white' : 'text-red-500'}`}
-            />
-          </button>
-        </div>
-
-        {/* Escáner QR / Cédula */}
-        <form onSubmit={procesarQr} className="flex flex-col sm:flex-row gap-3 min-w-0 pt-2">
-          <div className="flex-1 min-w-0 relative">
-            <QrCode className="w-5 h-5 text-slate-400 absolute left-3.5 top-3.5" />
-            <input
-              type="text"
-              value={qrInput}
-              onChange={(e) => setQrInput(e.target.value)}
-              placeholder={`Escanear QR o cedula para ${etiquetaModoActivo}...`}
-              className="w-full min-w-0 max-w-full pl-11 pr-4 py-3 border-2 border-slate-300 rounded-xl font-semibold text-sm sm:text-base"
-            />
-          </div>
-          <div className="grid grid-cols-2 sm:flex gap-2 shrink-0">
-            <button
-              type="submit"
-              className="px-4 sm:px-6 py-3 bg-[#4C1D95] hover:bg-purple-900 text-white font-bold rounded-xl text-sm whitespace-nowrap"
-            >
-              Registrar
-            </button>
-            <button
-              type="button"
-              onClick={() => setCamaraActiva((prev) => !prev)}
-              className="px-4 sm:px-5 py-3 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl text-sm whitespace-nowrap"
-            >
-              {camaraActiva ? 'Ocultar Camara' : 'Escanear QR'}
-            </button>
-          </div>
-        </form>
-
-        {camaraActiva && (
-          <div className="w-full max-w-full overflow-hidden rounded-xl">
-            <EscanerQrCamara
-              onDetect={async (texto) => {
-                setCamaraActiva(false)
-                await procesarCodigoQr(texto)
-              }}
-              onCerrar={(errorMsg) => {
-                setCamaraActiva(false)
-                if (errorMsg) setAviso({ tipo: 'error', texto: errorMsg })
-              }}
-            />
-          </div>
-        )}
-
-        {/* Aviso grande de resultado de escaneo */}
-        {aviso && (
-          <div
-            className={`px-4 py-3.5 rounded-xl font-bold text-sm space-y-1 min-w-0 border-2 ${
-              aviso.tipo === 'ok'
-                ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
-                : aviso.tipo === 'alerta'
-                ? 'bg-amber-50 text-amber-950 border-amber-400'
-                : 'bg-red-50 text-red-900 border-red-300'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              {aviso.tipo === 'error' ? (
-                <XCircle className="w-5 h-5 shrink-0 text-red-600" />
-              ) : aviso.tipo === 'alerta' ? (
-                <AlertTriangle className="w-5 h-5 shrink-0 text-amber-600" />
-              ) : (
-                <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-600" />
-              )}
-              <span className="break-words text-base">{aviso.texto}</span>
-            </div>
-            {Array.isArray(aviso.detalles) && aviso.detalles.length > 0 && (
-              <div className="pl-7 space-y-0.5 text-sm font-extrabold">
-                {aviso.detalles.map((d, i) => (
-                  <div key={i}>{d}</div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Búsqueda + Filtro de buses */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 min-w-0">
+      {/* Filtros + Impresión */}
+      <div className="bg-white p-4 rounded-2xl border-2 border-slate-200 space-y-3 min-w-0">
+        <div className="flex flex-col sm:flex-row gap-2 min-w-0">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
             <input
               type="text"
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar pasajero, cedula, habitacion o grupo familiar..."
-              className="w-full min-w-0 max-w-full pl-9 pr-3 py-2 border rounded-xl text-sm"
+              placeholder="Buscar pasajero, cédula, habitación o familia..."
+              className="w-full pl-9 pr-3 py-2 border-2 border-slate-200 rounded-xl text-sm"
             />
           </div>
+          <input
+            type="date"
+            value={fechaOperacion}
+            onChange={(e) => setFechaOperacion(e.target.value)}
+            className="px-3 py-2 border-2 border-slate-200 rounded-xl text-sm font-bold text-[#0A1156]"
+            title="Ver consumos de esta fecha"
+          />
+        </div>
 
-          <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
             {busesDisponibles.map((bus) => (
               <button
                 key={bus}
                 type="button"
                 onClick={() => setBusFiltro(bus)}
-                className={`px-3.5 py-1.5 rounded-full text-sm font-bold ${
+                className={`px-3 py-1 rounded-full text-xs font-bold ${
                   busFiltro === bus
                     ? 'bg-[#0A1156] text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    : 'bg-slate-100 text-slate-700'
                 }`}
               >
                 {bus}
               </button>
             ))}
           </div>
-        </div>
-      </div>
 
-      {/* Barra de impresion masiva / manual */}
-      <div className="bg-white px-4 sm:px-5 py-4 rounded-2xl border-2 border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
-        <div className="text-sm font-bold text-slate-600">
-          {seleccionadosQr.length > 0
-            ? `${seleccionadosQr.length} escarapela(s) seleccionada(s) manualmente`
-            : `Mostrando ${pasajerosFiltrados.length} pasajero(s) del filtro actual`}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              if (todosVisiblesSeleccionados) {
-                setSeleccionadosQr([])
-              } else {
-                setSeleccionadosQr(pasajerosFiltrados.map((p) => p.id))
-              }
-            }}
-            className="px-4 py-2 rounded-xl text-sm font-bold bg-slate-200 hover:bg-slate-300 text-slate-800"
-          >
-            {todosVisiblesSeleccionados ? 'Limpiar seleccion' : 'Seleccionar visibles'}
-          </button>
-          <button
-            type="button"
-            disabled={pasajerosParaImprimir.length === 0}
-            onClick={() => setModalImpresion(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold bg-[#0A1156] hover:bg-slate-900 disabled:opacity-50 text-white"
-          >
-            <Printer className="w-4 h-4" />
-            PDF / Imprimir escarapelas ({pasajerosParaImprimir.length})
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (todosVisiblesSeleccionados) setSeleccionadosQr([])
+                else setSeleccionadosQr(pasajerosFiltrados.map((p) => p.id))
+              }}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-200 text-slate-800"
+            >
+              {todosVisiblesSeleccionados ? 'Limpiar' : 'Seleccionar todos'}
+            </button>
+            <button
+              type="button"
+              disabled={pasajerosParaImprimir.length === 0}
+              onClick={() => setModalImpresion(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#0A1156] disabled:opacity-50 text-white"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Imprimir ({pasajerosParaImprimir.length})
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1120,14 +864,10 @@ export default function ViajesDeHoy({ onVolver }) {
         {cargando ? (
           <p className="p-6 text-slate-500">Cargando pasajeros...</p>
         ) : pasajerosFiltrados.length === 0 ? (
-          <p className="p-6 text-slate-500">
-            {viajeActual
-              ? 'No hay pasajeros que coincidan con el filtro.'
-              : 'No hay viajes registrados todavia.'}
-          </p>
+          <p className="p-6 text-slate-500">No hay pasajeros que coincidan con el filtro.</p>
         ) : (
           <div className="overflow-x-auto w-full">
-            <table className="w-full text-left text-sm min-w-[740px]">
+            <table className="w-full text-left text-sm min-w-[700px]">
               <thead className="bg-slate-100 text-[#0A1156]">
                 <tr>
                   <th className="p-3 w-10 text-center">
@@ -1135,55 +875,44 @@ export default function ViajesDeHoy({ onVolver }) {
                       type="checkbox"
                       checked={todosVisiblesSeleccionados}
                       onChange={() => {
-                        if (todosVisiblesSeleccionados) {
-                          setSeleccionadosQr([])
-                        } else {
-                          setSeleccionadosQr(pasajerosFiltrados.map((p) => p.id))
-                        }
+                        if (todosVisiblesSeleccionados) setSeleccionadosQr([])
+                        else setSeleccionadosQr(pasajerosFiltrados.map((p) => p.id))
                       }}
                       className="w-4 h-4 accent-[#4C1D95]"
-                      aria-label="Seleccionar todos los visibles"
                     />
                   </th>
                   <th className="p-3">Pasajero y Consumos ({fechaOperacion})</th>
                   <th className="p-3">Bus / Hab.</th>
-                  <th className="p-3">Medico</th>
-                  <th className="p-3">Tours</th>
-                  <th className="p-3">Liquidacion</th>
-                  <th className="p-3 text-center">Accion ({etiquetaModoActivo})</th>
+                  <th className="p-3">Médico</th>
+                  <th className="p-3">Saldo</th>
+                  <th className="p-3 text-center">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
                 {pasajerosFiltrados.map((p) => {
                   const crm = p.clients_crm || {}
-                  const extras = Array.isArray(p.excursiones_asignadas)
-                    ? p.excursiones_asignadas
-                    : []
                   const grupo = (p.grupo_familiar || '').trim()
                   const keyRegistro = grupo ? grupo.toLowerCase() : `pax:${p.id}`
                   const logEnvio = enviosGrupo[keyRegistro]
                   const consumosHoy = logsPorPasajero[p.id] || []
-                  const cumplido = estaCumplidoModo(p)
 
                   return (
-                    <tr key={p.id} className={cumplido ? 'bg-emerald-50/40' : ''}>
+                    <tr key={p.id} className={p.check_in ? 'bg-emerald-50/30' : ''}>
                       <td className="p-3 text-center">
                         <input
                           type="checkbox"
                           checked={seleccionadosQr.includes(p.id)}
                           onChange={() => toggleSeleccionQr(p.id)}
                           className="w-4 h-4 accent-[#4C1D95]"
-                          aria-label={`Seleccionar a ${crm.nombre_completo || 'pasajero'}`}
                         />
                       </td>
                       <td className="p-3">
                         <div className="font-bold text-slate-900">{crm.nombre_completo}</div>
                         <div className="text-xs text-slate-500">
                           CC {crm.cedula}
-                          {grupo ? ` · Grupo ${grupo}` : ''}
+                          {grupo ? ` · Familia ${grupo}` : ''}
                         </div>
-                        {/* Etiquetas visibles de consumos del día */}
-                        <div className="flex flex-wrap gap-1 mt-1.5">
+                        <div className="flex flex-wrap gap-1 mt-1">
                           {p.check_in && (
                             <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-800 text-white">
                               ✅ Bus
@@ -1201,11 +930,6 @@ export default function ViajesDeHoy({ onVolver }) {
                               ✅ {c.servicio}
                             </span>
                           ))}
-                          {!cumplido && (
-                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">
-                              ⏳ Pendiente {modoOperacion.servicio}
-                            </span>
-                          )}
                         </div>
                       </td>
                       <td className="p-3">
@@ -1227,22 +951,6 @@ export default function ViajesDeHoy({ onVolver }) {
                         </div>
                       </td>
                       <td className="p-3">
-                        <div className="flex flex-wrap gap-1">
-                          {extras.length === 0 ? (
-                            <span className="text-xs text-slate-400">Ninguno</span>
-                          ) : (
-                            extras.map((ex) => (
-                              <span
-                                key={ex}
-                                className="px-2 py-0.5 bg-purple-100 text-[#4C1D95] rounded-full text-xs font-bold"
-                              >
-                                {ex}
-                              </span>
-                            ))
-                          )}
-                        </div>
-                      </td>
-                      <td className="p-3">
                         <button
                           type="button"
                           onClick={() => marcarSaldoPagado(p)}
@@ -1253,7 +961,7 @@ export default function ViajesDeHoy({ onVolver }) {
                           }`}
                         >
                           {p.saldo_pagado
-                            ? 'Al dia'
+                            ? 'Al día'
                             : `Debe $${Number(p.saldo_pendiente || 0).toLocaleString('es-CO')}`}
                         </button>
                       </td>
@@ -1261,51 +969,18 @@ export default function ViajesDeHoy({ onVolver }) {
                         <div className="flex flex-wrap items-center justify-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => {
-                              if (modoOperacion.categoria === 'BUS') {
-                                toggleCheckIn(p)
-                              } else {
-                                toggleServicioPasajero(
-                                  p,
-                                  modoOperacion.categoria,
-                                  modoOperacion.servicio,
-                                  false
-                                )
-                              }
-                            }}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap ${
-                              cumplido
-                                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                                : 'bg-slate-200 text-slate-800 hover:bg-slate-300'
-                            }`}
-                          >
-                            {modoOperacion.categoria === 'BUS'
-                              ? cumplido
-                                ? 'A bordo'
-                                : 'Marcar ingreso'
-                              : cumplido
-                              ? `✅ ${modoOperacion.servicio}`
-                              : `Marcar ${modoOperacion.servicio}`}
-                          </button>
-                          <button
-                            type="button"
                             onClick={() => setPasajeroQr(p)}
-                            className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-purple-100 text-[#4C1D95] hover:bg-purple-200 whitespace-nowrap"
+                            className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-purple-100 text-[#4C1D95]"
                           >
                             Ver QR
                           </button>
                           <button
                             type="button"
                             onClick={() => abrirWhatsAppGrupo(p)}
-                            title={
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold ${
                               logEnvio
-                                ? `Enviado: ${new Date(logEnvio.enviado_at).toLocaleString('es-CO')}`
-                                : 'Enviar por WhatsApp'
-                            }
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap ${
-                              logEnvio
-                                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                                : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-emerald-100 text-emerald-800'
                             }`}
                           >
                             <MessageCircle className="w-3.5 h-3.5" />
@@ -1338,16 +1013,13 @@ export default function ViajesDeHoy({ onVolver }) {
                 size={210}
               />
             </div>
-            <p className="text-xs text-slate-500">
-              Codigo: {pasajeroQr.clients_crm?.cedula || pasajeroQr.id}
-            </p>
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={() => abrirImpresionIndividual(pasajeroQr)}
-                className="flex-1 py-2.5 bg-[#4C1D95] hover:bg-purple-900 text-white font-bold rounded-xl"
+                className="flex-1 py-2.5 bg-[#4C1D95] text-white font-bold rounded-xl"
               >
-                Imprimir esta
+                Imprimir
               </button>
               <button
                 type="button"
@@ -1356,7 +1028,7 @@ export default function ViajesDeHoy({ onVolver }) {
                   setPasajeroQr(null)
                   abrirWhatsAppGrupo(actual)
                 }}
-                className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl"
+                className="flex-1 py-2.5 bg-emerald-600 text-white font-bold rounded-xl"
               >
                 Enviar WA
               </button>
@@ -1364,7 +1036,7 @@ export default function ViajesDeHoy({ onVolver }) {
             <button
               type="button"
               onClick={() => setPasajeroQr(null)}
-              className="w-full py-2 bg-[#0A1156] hover:bg-slate-900 text-white font-bold rounded-xl"
+              className="w-full py-2 bg-[#0A1156] text-white font-bold rounded-xl"
             >
               Cerrar
             </button>
@@ -1372,29 +1044,15 @@ export default function ViajesDeHoy({ onVolver }) {
         </div>
       )}
 
-      {/* Modal WhatsApp para adulto responsable + grupo familiar */}
+      {/* Modal WhatsApp */}
       {modalWhatsApp && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 overflow-y-auto">
-          <div className="bg-white rounded-2xl p-5 sm:p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto space-y-4 shadow-xl">
-            <div>
-              <h3 className="text-xl font-extrabold text-[#0A1156]">
-                Enviar pases por WhatsApp
-              </h3>
-              <p className="text-xs text-slate-500">
-                {modalWhatsApp.grupo
-                  ? `Incluye ${modalWhatsApp.integrantes.length} integrante(s) del grupo "${modalWhatsApp.grupo}".`
-                  : 'Envio individual (sin grupo familiar asignado).'}
-              </p>
-            </div>
-
+          <div className="bg-white rounded-2xl p-5 max-w-lg w-full max-h-[90vh] overflow-y-auto space-y-4 shadow-xl">
+            <h3 className="text-xl font-extrabold text-[#0A1156]">Enviar pases por WhatsApp</h3>
             {modalWhatsApp.logPrevio && (
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
                 <div className="font-bold">
-                  Enviado anteriormente:{' '}
-                  {new Date(modalWhatsApp.logPrevio.enviado_at).toLocaleString('es-CO')}
-                  {modalWhatsApp.logPrevio.telefono_destino
-                    ? ` · ${modalWhatsApp.logPrevio.telefono_destino}`
-                    : ''}
+                  Enviado: {new Date(modalWhatsApp.logPrevio.enviado_at).toLocaleString('es-CO')}
                 </div>
                 <label className="inline-flex items-center gap-2 font-extrabold cursor-pointer">
                   <input
@@ -1403,42 +1061,29 @@ export default function ViajesDeHoy({ onVolver }) {
                     onChange={(e) => setConfirmarReenvio(e.target.checked)}
                     className="w-4 h-4 accent-amber-700"
                   />
-                  Confirmar reenvio de este grupo familiar
+                  Confirmar reenvío
                 </label>
               </div>
             )}
-
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">
-                Telefono del adulto responsable (ej. 573001234567)
-              </label>
-              <input
-                type="text"
-                value={telefonoDestino}
-                onChange={(e) => setTelefonoDestino(e.target.value)}
-                placeholder="573001234567"
-                className="w-full px-3.5 py-2 border-2 border-slate-300 rounded-xl text-sm font-semibold"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">
-                Mensaje de texto
-              </label>
-              <textarea
-                rows={6}
-                value={mensajeWhatsApp}
-                onChange={(e) => setMensajeWhatsApp(e.target.value)}
-                className="w-full px-3.5 py-2 border-2 border-slate-300 rounded-xl text-xs"
-              />
-            </div>
-
+            <input
+              type="text"
+              value={telefonoDestino}
+              onChange={(e) => setTelefonoDestino(e.target.value)}
+              placeholder="573001234567"
+              className="w-full px-3.5 py-2 border-2 border-slate-300 rounded-xl text-sm font-semibold"
+            />
+            <textarea
+              rows={5}
+              value={mensajeWhatsApp}
+              onChange={(e) => setMensajeWhatsApp(e.target.value)}
+              className="w-full px-3.5 py-2 border-2 border-slate-300 rounded-xl text-xs"
+            />
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 disabled={generandoPng}
                 onClick={() => compartirEscarapelasNativo(modalWhatsApp.integrantes)}
-                className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-2 py-2.5 bg-[#4C1D95] hover:bg-purple-900 disabled:opacity-50 text-white font-bold rounded-xl text-sm"
+                className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 bg-[#4C1D95] text-white font-bold rounded-xl text-sm"
               >
                 <Share2 className="w-4 h-4" />
                 {generandoPng ? 'Preparando...' : 'Compartir PNG'}
@@ -1447,7 +1092,7 @@ export default function ViajesDeHoy({ onVolver }) {
                 type="button"
                 disabled={generandoPng}
                 onClick={() => descargarEscarapelasPng(modalWhatsApp.integrantes)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-bold rounded-xl text-sm"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-sky-600 text-white font-bold rounded-xl text-sm"
               >
                 <Download className="w-4 h-4" />
                 PNG
@@ -1456,15 +1101,15 @@ export default function ViajesDeHoy({ onVolver }) {
                 type="button"
                 onClick={enviarPorWhatsApp}
                 disabled={Boolean(modalWhatsApp.logPrevio) && !confirmarReenvio}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold rounded-xl text-sm"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 disabled:opacity-50 text-white font-bold rounded-xl text-sm"
               >
                 <MessageCircle className="w-4 h-4" />
-                {modalWhatsApp.logPrevio ? 'Reenviar WA' : 'Texto WA'}
+                WA
               </button>
               <button
                 type="button"
                 onClick={copiarMensajeWhatsApp}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold rounded-xl text-sm"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-slate-200 text-slate-800 font-bold rounded-xl text-sm"
               >
                 <Copy className="w-4 h-4" />
                 Copiar
@@ -1472,7 +1117,7 @@ export default function ViajesDeHoy({ onVolver }) {
               <button
                 type="button"
                 onClick={() => setModalWhatsApp(null)}
-                className="px-3.5 py-2.5 bg-[#0A1156] hover:bg-slate-900 text-white font-bold rounded-xl text-sm"
+                className="px-3.5 py-2.5 bg-[#0A1156] text-white font-bold rounded-xl text-sm"
               >
                 Cerrar
               </button>
@@ -1481,31 +1126,26 @@ export default function ViajesDeHoy({ onVolver }) {
         </div>
       )}
 
-      {/* Modal / Hoja de impresion agrupada (PDF) */}
+      {/* Modal Impresión PDF */}
       {modalImpresion && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50 modal-impresion-escarapelas">
           <div className="bg-white rounded-2xl p-6 max-w-5xl w-full max-h-[92vh] overflow-y-auto space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3 no-imprimir">
-              <div>
-                <h3 className="text-xl font-extrabold text-[#0A1156]">
-                  Vista previa de escarapelas ({pasajerosParaImprimir.length})
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Elige &quot;Guardar como PDF&quot; en el dialogo de impresion.
-                </p>
-              </div>
+              <h3 className="text-xl font-extrabold text-[#0A1156]">
+                Escarapelas ({pasajerosParaImprimir.length})
+              </h3>
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="px-4 py-2 bg-[#4C1D95] hover:bg-purple-900 text-white font-bold rounded-xl"
+                  className="px-4 py-2 bg-[#4C1D95] text-white font-bold rounded-xl"
                 >
                   Imprimir / PDF
                 </button>
                 <button
                   type="button"
                   onClick={() => setModalImpresion(false)}
-                  className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold rounded-xl"
+                  className="px-4 py-2 bg-slate-200 text-slate-800 font-bold rounded-xl"
                 >
                   Cerrar
                 </button>
@@ -1528,10 +1168,7 @@ export default function ViajesDeHoy({ onVolver }) {
                       <div className="font-bold text-slate-900 truncate">
                         {crm.nombre_completo}
                       </div>
-                      <div className="text-slate-600">
-                        CC {crm.cedula || '-'}
-                        {p.grupo_familiar ? ` · Grupo ${p.grupo_familiar}` : ''}
-                      </div>
+                      <div className="text-slate-600">CC {crm.cedula || '-'}</div>
                       <div className="text-slate-600">
                         {p.bus_asignado || 'Sin bus'} · Hab {p.habitacion || '-'}
                       </div>
