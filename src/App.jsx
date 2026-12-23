@@ -6,8 +6,10 @@ import ViajesDeHoy from './components/ViajesDeHoy'
 import ClientesCrm from './components/ClientesCrm'
 import MiEquipo from './components/MiEquipo'
 import VistaLinkMagico from './components/VistaLinkMagico'
+import ReportesYControl from './components/ReportesYControl'
 import {
   Calendar,
+  ClipboardList,
   LogOut,
   PlusCircle,
   ShieldCheck,
@@ -30,6 +32,13 @@ const ROL_ETIQUETAS = {
 }
 
 export default function App() {
+  // Si viene un Link Mágico (?link=...), abrir directo el escáner ciego sin login
+  const params = new URLSearchParams(window.location.search)
+  const magicToken = params.get('link')
+  if (magicToken) {
+    return <VistaLinkMagico token={magicToken} />
+  }
+
   const [session, setSession] = useState(null)
   const [cargandoAuth, setCargandoAuth] = useState(true)
   const [perfilEquipo, setPerfilEquipo] = useState(null)
@@ -37,12 +46,6 @@ export default function App() {
   const [dbStatus, setDbStatus] = useState('conectando') // 'conectando' | 'ok' | 'error'
   const [vista, setVista] = useState('inicio')
   const esDiciembre = new Date().getMonth() === 11
-
-  const params = new URLSearchParams(window.location.search)
-const magicToken = params.get('link')
-if (magicToken) {
-  return <VistaLinkMagico token={magicToken} />
-}
 
   // 1. Escuchar sesión real de Supabase Auth
   useEffect(() => {
@@ -131,14 +134,17 @@ if (magicToken) {
     return <LoginScreen onLoginOk={(nuevaSesion) => setSession(nuevaSesion)} />
   }
 
+  const nombreUsuario =
+    perfilEquipo?.nombre_completo || session.user.email || 'Héctor Noreña'
+
   if (perfilEquipo && perfilEquipo.activo === false) {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center p-6">
         <div className="bg-white max-w-md w-full border-2 border-red-200 rounded-2xl p-8 text-center space-y-4 shadow-md">
           <h2 className="text-2xl font-extrabold text-red-700">Cuenta Suspendida</h2>
-          <p className="text-sm text-purple-200">
-  {ROL_ETIQUETAS[perfilEquipo?.rol] || 'Operación'} · {nombreUsuario}
-        </p>
+          <p className="text-sm text-slate-600">
+            {ROL_ETIQUETAS[perfilEquipo?.rol] || 'Operación'} · {nombreUsuario}
+          </p>
           <button
             type="button"
             onClick={cerrarSesion}
@@ -154,9 +160,6 @@ if (magicToken) {
   const permisos = perfilEquipo?.permisos
     ? { ...PERMISOS_BASE, ...perfilEquipo.permisos }
     : PERMISOS_BASE
-
-  const nombreUsuario =
-    perfilEquipo?.nombre_completo || session.user.email || 'Héctor Noreña'
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans flex flex-col">
@@ -199,27 +202,26 @@ if (magicToken) {
                 ASOATURS Pass
               </h1>
               <p className="text-sm text-purple-200">
-                {ROL_ETIQUETAS[perfilEquipo?.rol] || 'Operación '} · {nombreUsuario}
+                {ROL_ETIQUETAS[perfilEquipo?.rol] || 'Operación'} · {nombreUsuario}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Indicador de conexión a Supabase */}
             <div className="flex items-center gap-2 bg-white/10 px-4 py-2 rounded-full text-sm font-semibold">
               {dbStatus === 'conectando' && <span>⏳ Sincronizando...</span>}
-{dbStatus === 'ok' && (
-  <>
-    <Wifi className="w-4 h-4 text-emerald-300" />
-    <span className="text-emerald-200">Conexión establecida</span>
-  </>
-)}
-{dbStatus === 'error' && (
-  <>
-    <WifiOff className="w-4 h-4 text-red-300" />
-    <span className="text-red-200">Sin enlace</span>
-  </>
-)}
+              {dbStatus === 'ok' && (
+                <>
+                  <Wifi className="w-4 h-4 text-emerald-300" />
+                  <span className="text-emerald-200">Conexión establecida</span>
+                </>
+              )}
+              {dbStatus === 'error' && (
+                <>
+                  <WifiOff className="w-4 h-4 text-red-300" />
+                  <span className="text-red-200">Sin enlace</span>
+                </>
+              )}
             </div>
 
             <button
@@ -258,7 +260,7 @@ if (magicToken) {
               />
             </div>
 
-            {/* 4 Botones Grandes */}
+            {/* Tarjetas del Menú Principal */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {permisos.viajes && (
                 <button
@@ -271,7 +273,26 @@ if (magicToken) {
                   <div>
                     <span className="block text-2xl font-bold text-[#0A1156]">Viajes de Hoy</span>
                     <span className="text-base text-slate-600">
-                      Conteos, faltantes, habitaciones y liquidaciones
+                      Escáner en vivo y Links Mágicos para terceros
+                    </span>
+                  </div>
+                </button>
+              )}
+
+              {permisos.viajes && (
+                <button
+                  onClick={() => setVista('reportes')}
+                  className="flex items-center gap-5 p-7 bg-white border-2 border-slate-200 hover:border-indigo-600 rounded-2xl shadow-sm hover:shadow-md transition text-left"
+                >
+                  <div className="p-4 bg-indigo-100 text-indigo-700 rounded-2xl">
+                    <ClipboardList className="w-10 h-10" />
+                  </div>
+                  <div>
+                    <span className="block text-2xl font-bold text-[#0A1156]">
+                      Reportes y Permisos
+                    </span>
+                    <span className="text-base text-slate-600">
+                      Comidas, pasajeros, saldos, horarios y códigos
                     </span>
                   </div>
                 </button>
@@ -341,6 +362,8 @@ if (magicToken) {
           <ClientesCrm onVolver={() => setVista('inicio')} />
         ) : vista === 'equipo' ? (
           <MiEquipo onVolver={() => setVista('inicio')} usuarioActual={session.user} />
+        ) : vista === 'reportes' ? (
+          <ReportesYControl onVolver={() => setVista('inicio')} />
         ) : (
           <div className="bg-white p-8 rounded-2xl border-2 border-slate-200">
             <button
