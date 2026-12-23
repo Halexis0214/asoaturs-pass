@@ -58,6 +58,32 @@ const normalizarDias = (rows = []) => {
     .map((d, idx) => ({ ...d, dia_numero: idx + 1 }))
 }
 
+const huboCambiosPasajero = (anterior, nuevo) => {
+  const campos = [
+    'nombre_completo',
+    'telefono',
+    'email',
+    'rh',
+    'alergias',
+    'contacto_emergencia',
+    'poliza_medica',
+    'bus_asignado',
+    'grupo_familiar',
+    'habitacion'
+  ]
+  for (const c of campos) {
+    if (String(anterior[c] || '').trim() !== String(nuevo[c] || '').trim()) {
+      return true
+    }
+  }
+  if (Number(anterior.saldo_pendiente || 0) !== Number(nuevo.saldo_pendiente || 0)) {
+    return true
+  }
+  const exA = [...(anterior.excursiones_asignadas || [])].sort().join('|')
+  const exB = [...(nuevo.excursiones_asignadas || [])].sort().join('|')
+  return exA !== exB
+}
+
 export default function NuevoViaje({ onVolver }) {
   const [destinos, setDestinos] = useState([])
   const [cargandoDestinos, setCargandoDestinos] = useState(false)
@@ -87,6 +113,10 @@ export default function NuevoViaje({ onVolver }) {
     saldo_pendiente: 0,
     excursiones_asignadas: []
   })
+
+  // Modal de edición individual de pasajero
+  const [pasajeroEnEdicion, setPasajeroEnEdicion] = useState(null)
+  const [guardandoEdicionPax, setGuardandoEdicionPax] = useState(false)
 
   const [guardando, setGuardando] = useState(false)
   const [mensaje, setMensaje] = useState(null)
@@ -160,6 +190,7 @@ export default function NuevoViaje({ onVolver }) {
     setNuevaExcursion('')
     setPasajeros([])
     setNombreArchivo('')
+    setPasajeroEnEdicion(null)
   }
 
   const cargarDestinoParaEditar = async (trip) => {
@@ -188,12 +219,15 @@ export default function NuevoViaje({ onVolver }) {
       .from('trip_passengers')
       .select(
         `
+        id,
+        client_id,
         bus_asignado,
         grupo_familiar,
         habitacion,
         saldo_pendiente,
         excursiones_asignadas,
         clients_crm (
+          id,
           cedula,
           nombre_completo,
           telefono,
@@ -210,6 +244,8 @@ export default function NuevoViaje({ onVolver }) {
     if (pax) {
       setPasajeros(
         pax.map((row) => ({
+          trip_passenger_id: row.id,
+          client_id: row.client_id || row.clients_crm?.id || null,
           cedula: row.clients_crm?.cedula || '',
           nombre_completo: row.clients_crm?.nombre_completo || '',
           telefono: row.clients_crm?.telefono || '',
@@ -397,10 +433,38 @@ export default function NuevoViaje({ onVolver }) {
         })
       }
 
+      // Fusionar por cédula contando nuevos, actualizados y sin cambios
+      let nuevos = 0
+      let actualizados = 0
+      let sinCambios = 0
+
       setPasajeros((prev) => {
         const mapa = new Map(prev.map((p) => [p.cedula, p]))
-        lista.forEach((p) => mapa.set(p.cedula, p))
+        lista.forEach((entrante) => {
+          const existente = mapa.get(entrante.cedula)
+          if (!existente) {
+            nuevos += 1
+            mapa.set(entrante.cedula, entrante)
+          } else if (huboCambiosPasajero(existente, entrante)) {
+            actualizados += 1
+            // Conservar IDs internos de Supabase para no perder check_in ni comidas
+            mapa.set(entrante.cedula, {
+              ...entrante,
+              trip_passenger_id: existente.trip_passenger_id || null,
+              client_id: existente.client_id || null
+            })
+          } else {
+            sinCambios += 1
+          }
+        })
         return Array.from(mapa.values())
+      })
+
+      setMensaje({
+        tipo: 'ok',
+        texto: `Excel procesado: ${nuevos} nuevo(s), ${actualizados} actualizado(s), ${sinCambios} sin cambios. Presiona "${
+          editandoId ? 'Guardar Cambios del Destino' : 'Guardar Viaje y Pasajeros'
+        }" para aplicar en la base de datos.`
       })
     } catch (err) {
       console.error(err)
@@ -408,6 +472,9 @@ export default function NuevoViaje({ onVolver }) {
         tipo: 'error',
         texto: 'No se pudo leer el Excel. Verifica que sea un archivo .xlsx válido.'
       })
+    } finally {
+      // Permitir volver a subir el mismo archivo tras editarlo
+      e.target.value = ''
     }
   }
 
@@ -427,6 +494,121 @@ export default function NuevoViaje({ onVolver }) {
     )
   }
 
+  const abrirEdicionPasajero = (pasajero, index) => {
+    setPasajeroEnEdicion({
+      index,
+      cedulaOriginal: pasajero.cedula,
+      ...pasajero,
+      excursiones_asignadas: Array.isArray(pasajero.excursiones_asignadas)
+        ? [...pasajero.excursiones_asignadas]
+        : []
+    })
+  }
+
+  const guardarEdicionPasajero = async (e) => {
+    e.preventDefault()
+    if (!pasajeroEnEdicion) return
+    const cedulaLimpia = String(pasajeroEnEdicion.cedula || '').trim()
+    const nombreLimpio = String(pasajeroEnEdicion.nombre_completo || '').trim()
+
+    if (!cedulaLimpia || !nombreLimpio) {
+      setMensaje({ tipo: 'error', texto: 'Nombre completo y cédula son obligatorios.' })
+      return
+    }
+
+    const duplicada = pasajeros.some(
+      (p, idx) => idx !== pasajeroEnEdicion.index && p.cedula === cedulaLimpia
+    )
+    if (duplicada) {
+      setMensaje({ tipo: 'error', texto: `Ya existe otro pasajero con cédula ${cedulaLimpia} en este viaje.` })
+      return
+    }
+
+    const actualizado = {
+      trip_passenger_id: pasajeroEnEdicion.trip_passenger_id || null,
+      client_id: pasajeroEnEdicion.client_id || null,
+      cedula: cedulaLimpia,
+      nombre_completo: nombreLimpio,
+      telefono: String(pasajeroEnEdicion.telefono || '').trim(),
+      email: String(pasajeroEnEdicion.email || '').trim(),
+      rh: String(pasajeroEnEdicion.rh || '').trim(),
+      alergias: String(pasajeroEnEdicion.alergias || 'Ninguna').trim() || 'Ninguna',
+      contacto_emergencia: String(pasajeroEnEdicion.contacto_emergencia || '').trim(),
+      poliza_medica: String(pasajeroEnEdicion.poliza_medica || '').trim(),
+      bus_asignado: String(pasajeroEnEdicion.bus_asignado || 'Bus 1').trim() || 'Bus 1',
+      grupo_familiar: String(pasajeroEnEdicion.grupo_familiar || '').trim(),
+      habitacion: String(pasajeroEnEdicion.habitacion || '').trim(),
+      saldo_pendiente: Number(pasajeroEnEdicion.saldo_pendiente || 0),
+      excursiones_asignadas: pasajeroEnEdicion.excursiones_asignadas || []
+    }
+
+    // Si el viaje ya existe y este pasajero ya está en BD, actualizar directo en Supabase
+    if (editandoId && actualizado.trip_passenger_id) {
+      setGuardandoEdicionPax(true)
+      try {
+        if (actualizado.client_id) {
+          const { error: errCrm } = await supabase
+            .from('clients_crm')
+            .update({
+              cedula: actualizado.cedula,
+              nombre_completo: actualizado.nombre_completo,
+              telefono: actualizado.telefono,
+              email: actualizado.email,
+              rh: actualizado.rh,
+              alergias: actualizado.alergias,
+              contacto_emergencia: actualizado.contacto_emergencia,
+              poliza_medica: actualizado.poliza_medica,
+              updated_at: new Date().toISOString()
+            })
+            .eq('id', actualizado.client_id)
+
+          if (errCrm) throw errCrm
+        }
+
+        const { error: errTripPax } = await supabase
+          .from('trip_passengers')
+          .update({
+            bus_asignado: actualizado.bus_asignado,
+            grupo_familiar: actualizado.grupo_familiar,
+            habitacion: actualizado.habitacion,
+            saldo_pendiente: actualizado.saldo_pendiente,
+            saldo_pagado: actualizado.saldo_pendiente <= 0,
+            excursiones_asignadas: actualizado.excursiones_asignadas
+          })
+          .eq('id', actualizado.trip_passenger_id)
+
+        if (errTripPax) throw errTripPax
+
+        setPasajeros((prev) =>
+          prev.map((p, idx) => (idx === pasajeroEnEdicion.index ? actualizado : p))
+        )
+        setPasajeroEnEdicion(null)
+        setMensaje({
+          tipo: 'ok',
+          texto: `Pasajero "${actualizado.nombre_completo}" actualizado en CRM y en este viaje.`
+        })
+      } catch (err) {
+        setMensaje({
+          tipo: 'error',
+          texto: `No se pudo actualizar el pasajero: ${err.message}`
+        })
+      } finally {
+        setGuardandoEdicionPax(false)
+      }
+      return
+    }
+
+    // Si es un viaje nuevo o pasajero aún no guardado en BD, actualizar en lista local
+    setPasajeros((prev) =>
+      prev.map((p, idx) => (idx === pasajeroEnEdicion.index ? actualizado : p))
+    )
+    setPasajeroEnEdicion(null)
+    setMensaje({
+      tipo: 'ok',
+      texto: `Datos de "${actualizado.nombre_completo}" actualizados en el listado.`
+    })
+  }
+
   const agregarPasajeroUltimoMomento = () => {
     if (!nuevoPasajero.cedula.trim() || !nuevoPasajero.nombre_completo.trim()) {
       setMensaje({
@@ -444,8 +626,16 @@ export default function NuevoViaje({ onVolver }) {
     }
 
     setPasajeros((prev) => {
+      const existente = prev.find((p) => p.cedula === item.cedula)
       const sinDuplicado = prev.filter((p) => p.cedula !== item.cedula)
-      return [...sinDuplicado, item]
+      return [
+        ...sinDuplicado,
+        {
+          ...item,
+          trip_passenger_id: existente?.trip_passenger_id || null,
+          client_id: existente?.client_id || null
+        }
+      ]
     })
 
     setNuevoPasajero({
@@ -536,6 +726,21 @@ export default function NuevoViaje({ onVolver }) {
       const { error: schedError } = await supabase.from('trip_schedule').insert(scheduleRows)
       if (schedError) throw schedError
 
+      let conteoNuevos = 0
+      let conteoActualizados = 0
+
+      // Sincronización inteligente de pasajeros (SIN borrar check_in ni comidas escaneadas)
+      const { data: existentesDb } = await supabase
+        .from('trip_passengers')
+        .select('id, client_id')
+        .eq('trip_id', tripId)
+
+      const mapaExistentesPorClientId = new Map(
+        (existentesDb || []).map((row) => [row.client_id, row.id])
+      )
+
+      const clientIdsActivos = new Set()
+
       if (pasajeros.length > 0) {
         const crmRows = pasajeros.map((p) => ({
           cedula: p.cedula,
@@ -557,38 +762,83 @@ export default function NuevoViaje({ onVolver }) {
         if (crmError) throw crmError
 
         const mapaClientes = new Map(clientesGuardados.map((c) => [c.cedula, c.id]))
+        const filasParaInsertar = []
 
-        const { error: delPaxError } = await supabase
-          .from('trip_passengers')
-          .delete()
-          .eq('trip_id', tripId)
-        if (delPaxError) throw delPaxError
+        for (const p of pasajeros) {
+          const clientId = mapaClientes.get(p.cedula)
+          if (!clientId) continue
+          clientIdsActivos.add(clientId)
 
-        const pasajerosViajeRows = pasajeros
-          .filter((p) => mapaClientes.has(p.cedula))
-          .map((p) => ({
-            trip_id: tripId,
-            client_id: mapaClientes.get(p.cedula),
+          const existingTripPaxId =
+            p.trip_passenger_id || mapaExistentesPorClientId.get(clientId) || null
+
+          const datosViaje = {
             bus_asignado: p.bus_asignado || 'Bus 1',
             grupo_familiar: p.grupo_familiar || '',
             habitacion: p.habitacion || '',
             saldo_pendiente: Number(p.saldo_pendiente || 0),
             saldo_pagado: Number(p.saldo_pendiente || 0) <= 0,
             excursiones_asignadas: p.excursiones_asignadas || []
-          }))
+          }
 
-        const { error: passError } = await supabase
+          if (existingTripPaxId) {
+            const { error: updPaxError } = await supabase
+              .from('trip_passengers')
+              .update(datosViaje)
+              .eq('id', existingTripPaxId)
+            if (updPaxError) throw updPaxError
+            conteoActualizados += 1
+          } else {
+            filasParaInsertar.push({
+              trip_id: tripId,
+              client_id: clientId,
+              ...datosViaje
+            })
+            conteoNuevos += 1
+          }
+        }
+
+        if (filasParaInsertar.length > 0) {
+          const { error: insError } = await supabase
+            .from('trip_passengers')
+            .insert(filasParaInsertar)
+          if (insError) throw insError
+        }
+      }
+
+      // Eliminar solo los pasajeros que el usuario quitó manualmente de la tabla
+      const idsAEliminar = (existentesDb || [])
+        .filter((row) => !clientIdsActivos.has(row.client_id))
+        .map((row) => row.id)
+
+      if (idsAEliminar.length > 0) {
+        const { error: delRemovedError } = await supabase
           .from('trip_passengers')
-          .insert(pasajerosViajeRows)
-        if (passError) throw passError
+          .delete()
+          .in('id', idsAEliminar)
+        if (delRemovedError) throw delRemovedError
       }
 
       setDiasComidas(diasLimpios)
       await cargarDestinos()
+      if (editandoId) {
+        await cargarDestinoParaEditar({
+          id: tripId,
+          nombre: nombre.trim(),
+          tipo,
+          fecha_inicio: fechaInicio,
+          fecha_fin: fechaFin,
+          control_saldos: controlSaldos,
+          excursiones_extras: excursiones
+        })
+      }
+
       setMensaje({
         tipo: 'ok',
         texto: editandoId
-          ? `Destino "${nombre.trim()}" actualizado con ${pasajeros.length} pasajeros.`
+          ? `Destino "${nombre.trim()}" sincronizado: ${conteoActualizados} actualizado(s), ${conteoNuevos} nuevo(s)${
+              idsAEliminar.length > 0 ? `, ${idsAEliminar.length} eliminado(s)` : ''
+            }.`
           : `Destino "${nombre.trim()}" creado con ${diasLimpios.length} días y ${pasajeros.length} pasajeros.`
       })
     } catch (err) {
@@ -861,7 +1111,7 @@ export default function NuevoViaje({ onVolver }) {
 
             <label className="inline-flex items-center gap-2 px-5 py-3 bg-[#0095C8] hover:bg-sky-700 text-white font-bold rounded-xl text-lg cursor-pointer">
               <Upload className="w-5 h-5" />
-              Subir / Fusionar Excel
+              Subir / Actualizar Excel
               <input
                 type="file"
                 accept=".xlsx"
@@ -1001,15 +1251,18 @@ export default function NuevoViaje({ onVolver }) {
                         {exc}
                       </th>
                     ))}
-                    <th className="p-3 text-center">Quitar</th>
+                    <th className="p-3 text-center">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
                   {pasajeros.map((p, idx) => (
-                    <tr key={p.cedula}>
+                    <tr key={p.trip_passenger_id || p.cedula}>
                       <td className="p-3">
                         <div className="font-bold text-slate-900">{p.nombre_completo}</div>
-                        <div className="text-xs text-slate-500">CC {p.cedula}</div>
+                        <div className="text-xs text-slate-500">
+                          CC {p.cedula}
+                          {p.telefono ? ` · ${p.telefono}` : ''}
+                        </div>
                       </td>
                       <td className="p-3">
                         {p.bus_asignado} {p.habitacion ? `· Hab ${p.habitacion}` : ''}
@@ -1028,13 +1281,24 @@ export default function NuevoViaje({ onVolver }) {
                         </td>
                       ))}
                       <td className="p-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() => eliminarPasajeroLista(p.cedula)}
-                          className="text-red-600 hover:text-red-800"
-                        >
-                          <Trash2 className="w-4 h-4 inline" />
-                        </button>
+                        <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => abrirEdicionPasajero(p, idx)}
+                            title="Editar pasajero"
+                            className="p-1.5 rounded-lg bg-sky-100 hover:bg-sky-200 text-[#0A1156]"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => eliminarPasajeroLista(p.cedula)}
+                            title="Quitar del viaje"
+                            className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1074,6 +1338,247 @@ export default function NuevoViaje({ onVolver }) {
               : 'Guardar Viaje y Pasajeros'}
         </button>
       </form>
+
+      {/* MODAL EDITAR PASAJERO */}
+      {pasajeroEnEdicion && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 overflow-y-auto">
+          <form
+            onSubmit={guardarEdicionPasajero}
+            className="bg-white rounded-2xl p-6 max-w-lg w-full max-h-[92vh] overflow-y-auto space-y-4 shadow-xl"
+          >
+            <div className="flex items-center justify-between border-b pb-3">
+              <h3 className="text-xl font-extrabold text-[#0A1156]">Editar Pasajero</h3>
+              <button
+                type="button"
+                onClick={() => setPasajeroEnEdicion(null)}
+                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div className="text-xs font-extrabold uppercase text-[#4C1D95]">
+                Datos personales (CRM)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    Nombre completo *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={pasajeroEnEdicion.nombre_completo}
+                    onChange={(e) =>
+                      setPasajeroEnEdicion({ ...pasajeroEnEdicion, nombre_completo: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border-2 border-slate-200 rounded-xl text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Cédula *</label>
+                  <input
+                    type="text"
+                    required
+                    value={pasajeroEnEdicion.cedula}
+                    onChange={(e) =>
+                      setPasajeroEnEdicion({ ...pasajeroEnEdicion, cedula: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border-2 border-slate-200 rounded-xl text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Teléfono</label>
+                  <input
+                    type="text"
+                    value={pasajeroEnEdicion.telefono}
+                    onChange={(e) =>
+                      setPasajeroEnEdicion({ ...pasajeroEnEdicion, telefono: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border-2 border-slate-200 rounded-xl text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Email</label>
+                  <input
+                    type="email"
+                    value={pasajeroEnEdicion.email}
+                    onChange={(e) =>
+                      setPasajeroEnEdicion({ ...pasajeroEnEdicion, email: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border-2 border-slate-200 rounded-xl text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">RH</label>
+                  <input
+                    type="text"
+                    value={pasajeroEnEdicion.rh}
+                    onChange={(e) =>
+                      setPasajeroEnEdicion({ ...pasajeroEnEdicion, rh: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border-2 border-slate-200 rounded-xl text-sm font-semibold"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Alergias</label>
+                  <input
+                    type="text"
+                    value={pasajeroEnEdicion.alergias}
+                    onChange={(e) =>
+                      setPasajeroEnEdicion({ ...pasajeroEnEdicion, alergias: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border-2 border-slate-200 rounded-xl text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    Contacto emergencia
+                  </label>
+                  <input
+                    type="text"
+                    value={pasajeroEnEdicion.contacto_emergencia}
+                    onChange={(e) =>
+                      setPasajeroEnEdicion({
+                        ...pasajeroEnEdicion,
+                        contacto_emergencia: e.target.value
+                      })
+                    }
+                    className="w-full px-3 py-2 border-2 border-slate-200 rounded-xl text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    Póliza médica
+                  </label>
+                  <input
+                    type="text"
+                    value={pasajeroEnEdicion.poliza_medica}
+                    onChange={(e) =>
+                      setPasajeroEnEdicion({ ...pasajeroEnEdicion, poliza_medica: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border-2 border-slate-200 rounded-xl text-sm font-semibold"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-2 border-t">
+              <div className="text-xs font-extrabold uppercase text-[#0A1156]">
+                Datos de este viaje
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Bus</label>
+                  <input
+                    type="text"
+                    value={pasajeroEnEdicion.bus_asignado}
+                    onChange={(e) =>
+                      setPasajeroEnEdicion({ ...pasajeroEnEdicion, bus_asignado: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border-2 border-slate-200 rounded-xl text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Habitación</label>
+                  <input
+                    type="text"
+                    value={pasajeroEnEdicion.habitacion}
+                    onChange={(e) =>
+                      setPasajeroEnEdicion({ ...pasajeroEnEdicion, habitacion: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border-2 border-slate-200 rounded-xl text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    Grupo familiar
+                  </label>
+                  <input
+                    type="text"
+                    value={pasajeroEnEdicion.grupo_familiar}
+                    onChange={(e) =>
+                      setPasajeroEnEdicion({ ...pasajeroEnEdicion, grupo_familiar: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border-2 border-slate-200 rounded-xl text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    Saldo pendiente ($)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={pasajeroEnEdicion.saldo_pendiente}
+                    onChange={(e) =>
+                      setPasajeroEnEdicion({
+                        ...pasajeroEnEdicion,
+                        saldo_pendiente: e.target.value
+                      })
+                    }
+                    className="w-full px-3 py-2 border-2 border-slate-200 rounded-xl text-sm font-semibold"
+                  />
+                </div>
+              </div>
+
+              {excursiones.length > 0 && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                    Excursiones asignadas
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {excursiones.map((exc) => {
+                      const activo = pasajeroEnEdicion.excursiones_asignadas.includes(exc)
+                      return (
+                        <button
+                          key={exc}
+                          type="button"
+                          onClick={() =>
+                            setPasajeroEnEdicion((prev) => ({
+                              ...prev,
+                              excursiones_asignadas: activo
+                                ? prev.excursiones_asignadas.filter((x) => x !== exc)
+                                : [...prev.excursiones_asignadas, exc]
+                            }))
+                          }
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border-2 ${
+                            activo
+                              ? 'bg-sky-600 text-white border-sky-600'
+                              : 'bg-slate-50 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          {activo ? '✓ ' : '+ '}
+                          {exc}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPasajeroEnEdicion(null)}
+                className="flex-1 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold rounded-xl text-sm"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={guardandoEdicionPax}
+                className="flex-1 py-2.5 bg-[#4C1D95] hover:bg-purple-900 disabled:opacity-50 text-white font-extrabold rounded-xl text-sm inline-flex items-center justify-center gap-2"
+              >
+                <Save className="w-4 h-4" />
+                {guardandoEdicionPax ? 'Guardando...' : 'Guardar Cambios'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   )
 }
