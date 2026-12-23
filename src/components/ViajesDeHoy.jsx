@@ -12,12 +12,15 @@ import {
   DollarSign,
   Download,
   Hotel,
+  Link2,
   MessageCircle,
   Printer,
   Search,
   Share2,
   Users
 } from 'lucide-react'
+
+const SERVICIOS_COMIDA = ['DESAYUNO', 'REFRIGERIO', 'ALMUERZO', 'CENA']
 
 function normalizarTelefonoCo(raw) {
   const digits = String(raw || '').replace(/\D/g, '')
@@ -119,6 +122,10 @@ export default function ViajesDeHoy({ onVolver }) {
   const [fechaOperacion, setFechaOperacion] = useState(hoyIso)
   const [modoOperacion, setModoOperacion] = useState({ categoria: 'BUS', servicio: 'BUS' })
   const [vistaEscaner, setVistaEscaner] = useState(false)
+
+  const [modalLinks, setModalLinks] = useState(false)
+  const [generandoLink, setGenerandoLink] = useState('')
+  const [linkGenerado, setLinkGenerado] = useState(null)
 
   const [busFiltro, setBusFiltro] = useState('TODOS')
   const [busqueda, setBusqueda] = useState('')
@@ -321,6 +328,36 @@ export default function ViajesDeHoy({ onVolver }) {
     )
     return { total, abordaron, habitaciones, saldoTotal }
   }, [pasajeros])
+
+  const generarYCopiarLinkMagico = async (categoria, servicio) => {
+    if (!viajeId) return
+    const clave = `${categoria}:${servicio}`
+    setGenerandoLink(clave)
+
+    const { data, error } = await supabase
+      .from('magic_links')
+      .insert({
+        trip_id: viajeId,
+        categoria,
+        servicio: String(servicio).toUpperCase()
+      })
+      .select('token')
+      .single()
+
+    setGenerandoLink('')
+
+    if (error || !data?.token) {
+      setAviso({ tipo: 'error', texto: 'No se pudo generar el Link Mágico.' })
+      return
+    }
+
+    const url = `${window.location.origin}/?link=${data.token}`
+    setLinkGenerado({ label: `${categoria}: ${servicio}`, url })
+    try {
+      await navigator.clipboard.writeText(url)
+      setAviso({ tipo: 'ok', texto: `Link Mágico de ${servicio} copiado al portapapeles.` })
+    } catch (_) {}
+  }
 
   const toggleCheckIn = async (pasajero, forzarEstado = null) => {
     const nuevoEstado = forzarEstado !== null ? forzarEstado : !pasajero.check_in
@@ -677,7 +714,6 @@ export default function ViajesDeHoy({ onVolver }) {
     }
   }
 
-  // Si está abierto el Escáner, mostrar únicamente esa pantalla limpia
   if (vistaEscaner) {
     return (
       <PantallaEscaner
@@ -702,7 +738,7 @@ export default function ViajesDeHoy({ onVolver }) {
   return (
     <div className="w-full max-w-full min-w-0 overflow-x-hidden space-y-5">
       {/* Encabezado limpio */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 min-w-0">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 min-w-0">
         <button
           type="button"
           onClick={onVolver}
@@ -712,11 +748,11 @@ export default function ViajesDeHoy({ onVolver }) {
           Volver al Menú
         </button>
 
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full lg:w-auto min-w-0">
           <select
             value={viajeId}
             onChange={(e) => setViajeId(e.target.value)}
-            className="block w-full md:w-[320px] max-w-full min-w-0 truncate px-3.5 py-2.5 bg-white border-2 border-slate-300 rounded-xl font-bold text-sm sm:text-base text-[#0A1156]"
+            className="block w-full lg:w-[300px] max-w-full min-w-0 truncate px-3.5 py-2.5 bg-white border-2 border-slate-300 rounded-xl font-bold text-sm sm:text-base text-[#0A1156]"
           >
             {viajes.map((v) => (
               <option key={v.id} value={v.id}>
@@ -725,17 +761,31 @@ export default function ViajesDeHoy({ onVolver }) {
             ))}
           </select>
 
-          <button
-            type="button"
-            onClick={() => {
-              setAviso(null)
-              setVistaEscaner(true)
-            }}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#4C1D95] hover:bg-purple-900 text-white font-extrabold rounded-xl text-sm sm:text-base shadow shrink-0"
-          >
-            <Camera className="w-5 h-5" />
-            Abrir Escáner
-          </button>
+          <div className="grid grid-cols-2 sm:flex gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setAviso(null)
+                setVistaEscaner(true)
+              }}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#4C1D95] hover:bg-purple-900 text-white font-extrabold rounded-xl text-sm shadow"
+            >
+              <Camera className="w-4 h-4" />
+              Abrir Escáner
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setLinkGenerado(null)
+                setModalLinks(true)
+              }}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-extrabold rounded-xl text-sm shadow"
+            >
+              <Link2 className="w-4 h-4" />
+              Links Mágicos
+            </button>
+          </div>
         </div>
       </div>
 
@@ -996,6 +1046,108 @@ export default function ViajesDeHoy({ onVolver }) {
           </div>
         )}
       </div>
+
+      {/* Modal Links Mágicos para terceros */}
+      {modalLinks && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl p-6 max-w-md w-full space-y-4 shadow-xl">
+            <div>
+              <h3 className="text-xl font-extrabold text-[#0A1156]">
+                Links Mágicos para Terceros
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Envía este link por WhatsApp a la cocina, bus o lanchero. Solo verán la cámara y los contadores (sin nombres ni teléfonos).
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-extrabold uppercase text-slate-500">Bus</div>
+              <button
+                type="button"
+                disabled={generandoLink === 'BUS:BUS'}
+                onClick={() => generarYCopiarLinkMagico('BUS', 'BUS')}
+                className="w-full py-2.5 px-4 bg-[#0A1156] hover:bg-slate-900 text-white font-bold rounded-xl text-sm flex items-center justify-between"
+              >
+                <span>🚌 Abordaje Bus</span>
+                <Copy className="w-4 h-4" />
+              </button>
+
+              <div className="text-xs font-extrabold uppercase text-slate-500 pt-2">
+                Comidas (Cocina)
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {SERVICIOS_COMIDA.map((comida) => (
+                  <button
+                    key={comida}
+                    type="button"
+                    disabled={generandoLink === `COMIDA:${comida}`}
+                    onClick={() => generarYCopiarLinkMagico('COMIDA', comida)}
+                    className="py-2.5 px-3 bg-purple-100 hover:bg-purple-200 text-[#4C1D95] font-extrabold rounded-xl text-xs flex items-center justify-between"
+                  >
+                    <span>{comida}</span>
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                ))}
+              </div>
+
+              {toursDisponibles.length > 0 && (
+                <>
+                  <div className="text-xs font-extrabold uppercase text-slate-500 pt-2">
+                    Tours / Entradas
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {toursDisponibles.map((tour) => (
+                      <button
+                        key={tour}
+                        type="button"
+                        disabled={generandoLink === `TOUR:${tour}`}
+                        onClick={() => generarYCopiarLinkMagico('TOUR', tour)}
+                        className="py-2 px-3 bg-sky-100 hover:bg-sky-200 text-sky-900 font-extrabold rounded-xl text-xs inline-flex items-center gap-1.5"
+                      >
+                        <span>{tour}</span>
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {linkGenerado && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 space-y-2">
+                <div className="text-xs font-extrabold text-emerald-900">
+                  ✅ Link listo ({linkGenerado.label}):
+                </div>
+                <input
+                  type="text"
+                  readOnly
+                  value={linkGenerado.url}
+                  className="w-full px-2.5 py-1.5 bg-white border rounded-lg text-xs font-mono"
+                />
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(
+                    `Enlace de escaneo ASOATURS (${viajeActual?.nombre || ''} - ${linkGenerado.label}):\n${linkGenerado.url}`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs inline-flex items-center justify-center gap-1.5"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  Enviar por WhatsApp
+                </a>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setModalLinks(false)}
+              className="w-full py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold rounded-xl text-sm"
+            >
+              Cerrar
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Modal QR individual */}
       {pasajeroQr && (

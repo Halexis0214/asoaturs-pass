@@ -5,6 +5,7 @@ import NuevoViaje from './components/NuevoViaje'
 import ViajesDeHoy from './components/ViajesDeHoy'
 import ClientesCrm from './components/ClientesCrm'
 import MiEquipo from './components/MiEquipo'
+import VistaLinkMagico from './components/VistaLinkMagico'
 import {
   Calendar,
   LogOut,
@@ -36,6 +37,12 @@ export default function App() {
   const [dbStatus, setDbStatus] = useState('conectando') // 'conectando' | 'ok' | 'error'
   const [vista, setVista] = useState('inicio')
   const esDiciembre = new Date().getMonth() === 11
+
+  const params = new URLSearchParams(window.location.search)
+const magicToken = params.get('link')
+if (magicToken) {
+  return <VistaLinkMagico token={magicToken} />
+}
 
   // 1. Escuchar sesión real de Supabase Auth
   useEffect(() => {
