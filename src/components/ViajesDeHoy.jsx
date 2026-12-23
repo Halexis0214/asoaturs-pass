@@ -392,8 +392,7 @@ export default function ViajesDeHoy({ onVolver }) {
       if (files.length > 0 && navigator.canShare({ files })) {
         await navigator.share({
           files,
-          title: `Escarapelas - ${viajeActual?.nombre || 'ASOATURS Pass'}`,
-          text: mensajeWhatsApp
+          title: `Escarapelas - ${viajeActual?.nombre || 'ASOATURS Pass'}`
         })
         if (modalWhatsApp) {
           await registrarEnvioGrupo(
@@ -543,22 +542,26 @@ export default function ViajesDeHoy({ onVolver }) {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="w-full max-w-full min-w-0 overflow-x-hidden space-y-6">
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 min-w-0">
         <button
+          type="button"
           onClick={onVolver}
-          className="inline-flex items-center gap-2 px-5 py-3 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold rounded-xl text-lg transition"
+          className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold rounded-xl text-base sm:text-lg transition shrink-0"
         >
           <ArrowLeft className="w-5 h-5" />
           Volver al Menu Principal
         </button>
 
-        <div className="flex items-center gap-2">
-          <label className="text-sm font-bold text-slate-600">Viaje:</label>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto min-w-0">
+          <label htmlFor="select-viaje" className="text-sm font-bold text-slate-600 shrink-0">
+            Viaje:
+          </label>
           <select
+            id="select-viaje"
             value={viajeId}
             onChange={(e) => setViajeId(e.target.value)}
-            className="px-4 py-2.5 bg-white border-2 border-slate-300 rounded-xl font-bold text-[#0A1156]"
+            className="block w-full md:w-[340px] max-w-full min-w-0 truncate px-3.5 py-2.5 bg-white border-2 border-slate-300 rounded-xl font-bold text-sm sm:text-base text-[#0A1156]"
           >
             {viajes.map((v) => (
               <option key={v.id} value={v.id}>
@@ -570,111 +573,115 @@ export default function ViajesDeHoy({ onVolver }) {
       </div>
 
       {/* KPIs */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border-2 border-slate-200">
-          <div className="flex items-center gap-2 text-slate-500 text-sm font-bold">
-            <Users className="w-4 h-4 text-[#4C1D95]" />
-            Conteo a Bordo
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 min-w-0">
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border-2 border-slate-200 min-w-0">
+          <div className="flex items-center gap-2 text-slate-500 text-xs sm:text-sm font-bold truncate">
+            <Users className="w-4 h-4 text-[#4C1D95] shrink-0" />
+            <span className="truncate">Conteo a Bordo</span>
           </div>
-          <div className="text-3xl font-extrabold text-[#0A1156] mt-1">
+          <div className="text-2xl sm:text-3xl font-extrabold text-[#0A1156] mt-1 truncate">
             {metricas.abordaron} / {metricas.total}
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border-2 border-slate-200">
-          <div className="flex items-center gap-2 text-slate-500 text-sm font-bold">
-            <Bus className="w-4 h-4 text-[#0095C8]" />
-            Faltantes
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border-2 border-slate-200 min-w-0">
+          <div className="flex items-center gap-2 text-slate-500 text-xs sm:text-sm font-bold truncate">
+            <Bus className="w-4 h-4 text-[#0095C8] shrink-0" />
+            <span className="truncate">Faltantes</span>
           </div>
-          <div className="text-3xl font-extrabold text-amber-600 mt-1">
+          <div className="text-2xl sm:text-3xl font-extrabold text-amber-600 mt-1 truncate">
             {Math.max(0, metricas.total - metricas.abordaron)}
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border-2 border-slate-200">
-          <div className="flex items-center gap-2 text-slate-500 text-sm font-bold">
-            <Hotel className="w-4 h-4 text-emerald-600" />
-            Habitaciones
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border-2 border-slate-200 min-w-0">
+          <div className="flex items-center gap-2 text-slate-500 text-xs sm:text-sm font-bold truncate">
+            <Hotel className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span className="truncate">Habitaciones</span>
           </div>
-          <div className="text-3xl font-extrabold text-[#0A1156] mt-1">
+          <div className="text-2xl sm:text-3xl font-extrabold text-[#0A1156] mt-1 truncate">
             {metricas.habitaciones}
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border-2 border-slate-200">
-          <div className="flex items-center gap-2 text-slate-500 text-sm font-bold">
-            <DollarSign className="w-4 h-4 text-purple-700" />
-            Saldo por Cobrar
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border-2 border-slate-200 min-w-0">
+          <div className="flex items-center gap-2 text-slate-500 text-xs sm:text-sm font-bold truncate">
+            <DollarSign className="w-4 h-4 text-purple-700 shrink-0" />
+            <span className="truncate">Saldo por Cobrar</span>
           </div>
-          <div className="text-2xl font-extrabold text-[#4C1D95] mt-1">
+          <div className="text-xl sm:text-2xl font-extrabold text-[#4C1D95] mt-1 truncate">
             ${metricas.saldoTotal.toLocaleString('es-CO')}
           </div>
         </div>
       </div>
 
       {/* Escaner QR / Cedula + Filtros */}
-      <div className="bg-white p-6 rounded-2xl border-2 border-slate-200 space-y-4">
-        <form onSubmit={procesarQr} className="flex flex-wrap gap-3">
-          <div className="flex-1 min-w-[240px] relative">
+      <div className="bg-white p-4 sm:p-6 rounded-2xl border-2 border-slate-200 space-y-4 min-w-0">
+        <form onSubmit={procesarQr} className="flex flex-col sm:flex-row gap-3 min-w-0">
+          <div className="flex-1 min-w-0 relative">
             <QrCode className="w-5 h-5 text-slate-400 absolute left-3.5 top-3.5" />
             <input
               type="text"
               value={qrInput}
               onChange={(e) => setQrInput(e.target.value)}
               placeholder="Escanear QR o digitar cedula para check-in rapido..."
-              className="w-full pl-11 pr-4 py-3 border-2 border-slate-300 rounded-xl font-semibold"
+              className="w-full min-w-0 max-w-full pl-11 pr-4 py-3 border-2 border-slate-300 rounded-xl font-semibold text-sm sm:text-base"
             />
           </div>
-          <button
-            type="submit"
-            className="px-6 py-3 bg-[#4C1D95] hover:bg-purple-900 text-white font-bold rounded-xl"
-          >
-            Registrar Ingreso
-          </button>
-          <button
-            type="button"
-            onClick={() => setCamaraActiva((prev) => !prev)}
-            className="px-5 py-3 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl"
-          >
-            {camaraActiva ? 'Ocultar Camara' : 'Escanear QR'}
-          </button>
+          <div className="grid grid-cols-2 sm:flex gap-2 shrink-0">
+            <button
+              type="submit"
+              className="px-4 sm:px-6 py-3 bg-[#4C1D95] hover:bg-purple-900 text-white font-bold rounded-xl text-sm whitespace-nowrap"
+            >
+              Registrar Ingreso
+            </button>
+            <button
+              type="button"
+              onClick={() => setCamaraActiva((prev) => !prev)}
+              className="px-4 sm:px-5 py-3 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl text-sm whitespace-nowrap"
+            >
+              {camaraActiva ? 'Ocultar Camara' : 'Escanear QR'}
+            </button>
+          </div>
         </form>
 
         {camaraActiva && (
-          <EscanerQrCamara
-            onDetect={async (texto) => {
-              setCamaraActiva(false)
-              await procesarCodigoQr(texto)
-            }}
-            onCerrar={(errorMsg) => {
-              setCamaraActiva(false)
-              if (errorMsg) setAviso({ tipo: 'error', texto: errorMsg })
-            }}
-          />
+          <div className="w-full max-w-full overflow-hidden rounded-xl">
+            <EscanerQrCamara
+              onDetect={async (texto) => {
+                setCamaraActiva(false)
+                await procesarCodigoQr(texto)
+              }}
+              onCerrar={(errorMsg) => {
+                setCamaraActiva(false)
+                if (errorMsg) setAviso({ tipo: 'error', texto: errorMsg })
+              }}
+            />
+          </div>
         )}
 
         {aviso && (
           <div
-            className={`px-4 py-3 rounded-xl font-bold text-sm flex items-center gap-2 ${
+            className={`px-4 py-3 rounded-xl font-bold text-sm flex items-center gap-2 min-w-0 ${
               aviso.tipo === 'ok'
                 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                 : 'bg-red-50 text-red-800 border border-red-200'
             }`}
           >
-            <CheckCircle2 className="w-4 h-4" />
-            {aviso.texto}
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span className="break-words">{aviso.texto}</span>
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <div className="relative flex-1 min-w-[220px]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 min-w-0">
+          <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
             <input
               type="text"
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
               placeholder="Buscar pasajero, cedula, habitacion o grupo familiar..."
-              className="w-full pl-9 pr-3 py-2 border rounded-xl text-sm"
+              className="w-full min-w-0 max-w-full pl-9 pr-3 py-2 border rounded-xl text-sm"
             />
           </div>
 
@@ -698,7 +705,7 @@ export default function ViajesDeHoy({ onVolver }) {
       </div>
 
       {/* Barra de impresion masiva / manual */}
-      <div className="bg-white px-5 py-4 rounded-2xl border-2 border-slate-200 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white px-4 sm:px-5 py-4 rounded-2xl border-2 border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
         <div className="text-sm font-bold text-slate-600">
           {seleccionadosQr.length > 0
             ? `${seleccionadosQr.length} escarapela(s) seleccionada(s) manualmente`
@@ -731,7 +738,7 @@ export default function ViajesDeHoy({ onVolver }) {
       </div>
 
       {/* Tabla de pasajeros */}
-      <div className="bg-white rounded-2xl border-2 border-slate-200 overflow-hidden">
+      <div className="bg-white rounded-2xl border-2 border-slate-200 overflow-hidden min-w-0">
         {cargando ? (
           <p className="p-6 text-slate-500">Cargando pasajeros...</p>
         ) : pasajerosFiltrados.length === 0 ? (
@@ -741,8 +748,8 @@ export default function ViajesDeHoy({ onVolver }) {
               : 'No hay viajes registrados todavia.'}
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+          <div className="overflow-x-auto w-full">
+            <table className="w-full text-left text-sm min-w-[680px]">
               <thead className="bg-slate-100 text-[#0A1156]">
                 <tr>
                   <th className="p-3 w-10 text-center">
@@ -826,7 +833,7 @@ export default function ViajesDeHoy({ onVolver }) {
                         <button
                           type="button"
                           onClick={() => marcarSaldoPagado(p)}
-                          className={`px-3 py-1 rounded-full text-xs font-bold ${
+                          className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap ${
                             p.saldo_pagado
                               ? 'bg-emerald-100 text-emerald-800'
                               : 'bg-amber-100 text-amber-800'
@@ -842,7 +849,7 @@ export default function ViajesDeHoy({ onVolver }) {
                           <button
                             type="button"
                             onClick={() => toggleCheckIn(p)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-extrabold ${
+                            className={`px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap ${
                               p.check_in
                                 ? 'bg-emerald-600 text-white'
                                 : 'bg-slate-200 text-slate-800 hover:bg-slate-300'
@@ -853,7 +860,7 @@ export default function ViajesDeHoy({ onVolver }) {
                           <button
                             type="button"
                             onClick={() => setPasajeroQr(p)}
-                            className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-purple-100 text-[#4C1D95] hover:bg-purple-200"
+                            className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-purple-100 text-[#4C1D95] hover:bg-purple-200 whitespace-nowrap"
                           >
                             Ver QR
                           </button>
@@ -865,7 +872,7 @@ export default function ViajesDeHoy({ onVolver }) {
                                 ? `Enviado: ${new Date(logEnvio.enviado_at).toLocaleString('es-CO')}`
                                 : 'Enviar por WhatsApp'
                             }
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold ${
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap ${
                               logEnvio
                                 ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                                 : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
@@ -937,8 +944,8 @@ export default function ViajesDeHoy({ onVolver }) {
 
       {/* Modal WhatsApp para adulto responsable + grupo familiar */}
       {modalWhatsApp && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl p-6 max-w-lg w-full space-y-4 shadow-xl">
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 overflow-y-auto">
+          <div className="bg-white rounded-2xl p-5 sm:p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto space-y-4 shadow-xl">
             <div>
               <h3 className="text-xl font-extrabold text-[#0A1156]">
                 Enviar pases por WhatsApp
@@ -1001,7 +1008,7 @@ export default function ViajesDeHoy({ onVolver }) {
                 type="button"
                 disabled={generandoPng}
                 onClick={() => compartirEscarapelasNativo(modalWhatsApp.integrantes)}
-                className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 bg-[#4C1D95] hover:bg-purple-900 disabled:opacity-50 text-white font-bold rounded-xl text-sm"
+                className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-2 py-2.5 bg-[#4C1D95] hover:bg-purple-900 disabled:opacity-50 text-white font-bold rounded-xl text-sm"
               >
                 <Share2 className="w-4 h-4" />
                 {generandoPng ? 'Preparando...' : 'Compartir PNG'}
