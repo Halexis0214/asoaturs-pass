@@ -39,6 +39,20 @@ function fechaColombiaIso() {
   }).format(new Date())
 }
 
+function generarRangoFechas(inicio, fin) {
+  if (!inicio || !fin) return []
+  const fechas = []
+  const actual = new Date(`${inicio}T12:00:00`)
+  const limite = new Date(`${fin}T12:00:00`)
+  let guard = 0
+  while (actual <= limite && guard < 60) {
+    fechas.push(actual.toISOString().slice(0, 10))
+    actual.setDate(actual.getDate() + 1)
+    guard += 1
+  }
+  return fechas
+}
+
 function normalizarTelefonoCo(raw) {
   const digits = String(raw || '').replace(/\D/g, '')
   if (!digits) return ''
@@ -54,6 +68,13 @@ function extraerTelefonoEmergencia(contacto) {
 
 function claveLocalStorage(viajeId) {
   return `asoaturs_wa_logs_${viajeId}`
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
 }
 
 async function generarPngEscarapela(pasajero, nombreViaje) {
@@ -136,7 +157,7 @@ export default function ReportesYControl({ onVolver }) {
   // Pestaña 1: Consumos y Liquidación
   const [fechaFiltro, setFechaFiltro] = useState(fechaColombiaIso())
   const [verTodoElViaje, setVerTodoElViaje] = useState(false)
-  const [servicioFiltro, setServicioFiltro] = useState('DESAYUNO')
+  const [servicioFiltro, setServicioFiltro] = useState('TODOS')
 
   // Pestaña 2: Pasajeros, Saldos y Escarapelas
   const [busFiltro, setBusFiltro] = useState('TODOS')
@@ -237,19 +258,15 @@ export default function ReportesYControl({ onVolver }) {
     }
     setEnviosGrupo(mapaCombinado)
 
-    let query = supabase
+    // Siempre cargamos todos los logs del viaje para poder filtrar rápido sin perder datos
+    const { data: logsData } = await supabase
       .from('trip_service_logs')
       .select('id, passenger_id, fecha, categoria, servicio, marcado_por, marcado_at')
       .eq('trip_id', viajeId)
-      .order('marcado_at', { ascending: false })
+      .order('marcado_at', { ascending: true })
 
-    if (!verTodoElViaje && fechaFiltro) {
-      query = query.eq('fecha', fechaFiltro)
-    }
-
-    const { data: logsData } = await query
     setLogs(logsData || [])
-  }, [viajeId, fechaFiltro, verTodoElViaje])
+  }, [viajeId])
 
   useEffect(() => {
     cargarDatosViaje()
@@ -257,21 +274,28 @@ export default function ReportesYControl({ onVolver }) {
     setTokenActivo(null)
   }, [cargarDatosViaje])
 
-  // --- Cálculos Pestaña 1 (Consumos) ---
+  // --- Cálculos Pestaña 1 (Consumos y Liquidación) ---
   const opcionesServicio = useMemo(() => {
     const tours = Array.isArray(viajeActual?.excursiones_extras)
-      ? viajeActual.excursiones_extras.filter(Boolean)
+      ? viajeActual.excursiones_extras.filter(Boolean).map((t) => String(t).trim().toUpperCase())
       : []
     return [...SERVICIOS_COMIDA, ...tours]
   }, [viajeActual])
 
-  const logsServicio = useMemo(
-    () =>
-      logs.filter(
-        (l) => String(l.servicio).toUpperCase() === String(servicioFiltro).toUpperCase()
-      ),
-    [logs, servicioFiltro]
+  const serviciosActivos = useMemo(
+    () => (servicioFiltro === 'TODOS' ? opcionesServicio : [servicioFiltro]),
+    [servicioFiltro, opcionesServicio]
   )
+
+  const fechasActivas = useMemo(() => {
+    if (!verTodoElViaje) return [fechaFiltro]
+    const set = new Set(generarRangoFechas(viajeActual?.fecha_inicio, viajeActual?.fecha_fin))
+    logs.forEach((l) => {
+      if (l.fecha) set.add(l.fecha)
+    })
+    if (set.size === 0) set.add(fechaFiltro)
+    return Array.from(set).sort()
+  }, [verTodoElViaje, fechaFiltro, viajeActual, logs])
 
   const mapaPasajeros = useMemo(() => {
     const m = {}
@@ -281,15 +305,193 @@ export default function ReportesYControl({ onVolver }) {
     return m
   }, [pasajeros])
 
-  const idsReclamaron = useMemo(
-    () => new Set(logsServicio.map((l) => l.passenger_id)),
-    [logsServicio]
-  )
+  // Estructura completa: día -> servicios -> { reclamaron, noReclamaron }
+  const reportePorDia = useMemo(() => {
+    return fechasActivas.map((fecha) => {
+      const bloques = serviciosActivos.map((srv) => {
+        const srvUpper = String(srv).toUpperCase()
+        const logsBloque = logs.filter(
+          (l) => l.fecha === fecha && String(l.servicio).toUpperCase() === srvUpper
+        )
+        const idsSi = new Set(logsBloque.map((l) => l.passenger_id))
+        const noReclamaron = pasajeros.filter((p) => !idsSi.has(p.id))
+        return {
+          servicio: srvUpper,
+          logsBloque,
+          noReclamaron
+        }
+      })
+      return { fecha, bloques }
+    })
+  }, [fechasActivas, serviciosActivos, logs, pasajeros])
 
-  const faltantesConsumo = useMemo(
-    () => pasajeros.filter((p) => !idsReclamaron.has(p.id)),
-    [pasajeros, idsReclamaron]
-  )
+  // Resumen acumulado para hacer cuentas con el restaurante
+  const resumenLiquidacion = useMemo(() => {
+    const filas = serviciosActivos.map((srv) => {
+      const srvUpper = String(srv).toUpperCase()
+      let si = 0
+      let no = 0
+      reportePorDia.forEach((dia) => {
+        const b = dia.bloques.find((item) => item.servicio === srvUpper)
+        if (b) {
+          si += b.logsBloque.length
+          no += b.noReclamaron.length
+        }
+      })
+      return { servicio: srvUpper, si, no }
+    })
+    const totalSi = filas.reduce((acc, f) => acc + f.si, 0)
+    const totalNo = filas.reduce((acc, f) => acc + f.no, 0)
+    return { filas, totalSi, totalNo }
+  }, [serviciosActivos, reportePorDia])
+
+  // Generador de Acta / PDF en ventana limpia (evita PDF en blanco)
+  const imprimirActaPdf = () => {
+    const ventana = window.open('', '_blank', 'width=960,height=720')
+    if (!ventana) {
+      setAviso({
+        tipo: 'error',
+        texto: 'Tu navegador bloqueó la ventana de impresión. Permite ventanas emergentes e intenta de nuevo.'
+      })
+      return
+    }
+
+    const tituloPeriodo = verTodoElViaje
+      ? `Todo el viaje (${fechasActivas[0]} al ${fechasActivas[fechasActivas.length - 1]})`
+      : `Fecha: ${fechaFiltro}`
+
+    const filasResumenHtml = resumenLiquidacion.filas
+      .map(
+        (f) => `
+        <tr>
+          <td><strong>${escapeHtml(f.servicio)}</strong></td>
+          <td style="text-align:center;color:#047857;font-weight:bold;">${f.si}</td>
+          <td style="text-align:center;color:#b91c1c;">${f.no}</td>
+        </tr>`
+      )
+      .join('')
+
+    const detalleDiasHtml = reportePorDia
+      .map((dia) => {
+        const bloquesHtml = dia.bloques
+          .map((b) => {
+            const listaSi =
+              b.logsBloque.length === 0
+                ? '<div style="color:#64748b;font-size:12px;">Ninguno</div>'
+                : b.logsBloque
+                    .map((l) => {
+                      const pax = mapaPasajeros[l.passenger_id]
+                      const crm = pax?.clients_crm || {}
+                      const hora = new Date(l.marcado_at).toLocaleTimeString('es-CO', {
+                        hour: '2-digit',
+                        minute: '2-digit'
+                      })
+                      const tokenTag = l.marcado_por?.startsWith('TOKEN:') ? ' [Permiso]' : ''
+                      return `<div style="font-size:12px;padding:2px 0;border-bottom:1px solid #f1f5f9;">
+                        <strong>${escapeHtml(crm.nombre_completo || 'Pasajero')}</strong>
+                        (CC ${escapeHtml(crm.cedula || '-')}) — ${hora}${tokenTag}
+                      </div>`
+                    })
+                    .join('')
+
+            const listaNo =
+              b.noReclamaron.length === 0
+                ? '<div style="color:#047857;font-size:12px;">Reclamaron todos</div>'
+                : b.noReclamaron
+                    .map((p) => {
+                      const crm = p.clients_crm || {}
+                      return `<div style="font-size:12px;padding:2px 0;border-bottom:1px solid #f1f5f9;">
+                        ${escapeHtml(crm.nombre_completo || 'Pasajero')} (CC ${escapeHtml(crm.cedula || '-')})
+                      </div>`
+                    })
+                    .join('')
+
+            return `
+              <div style="border:1px solid #cbd5e1;border-radius:8px;padding:10px;margin-bottom:10px;page-break-inside:avoid;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;background:#f8fafc;padding:6px 8px;border-radius:6px;">
+                  <strong style="color:#0A1156;">${escapeHtml(b.servicio)}</strong>
+                  <span style="font-size:12px;">
+                    <strong style="color:#047857;">Sí: ${b.logsBloque.length}</strong> |
+                    <strong style="color:#b91c1c;">No: ${b.noReclamaron.length}</strong>
+                  </span>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                  <div>
+                    <div style="font-size:11px;font-weight:bold;color:#047857;text-transform:uppercase;margin-bottom:4px;">Sí reclamaron</div>
+                    ${listaSi}
+                  </div>
+                  <div>
+                    <div style="font-size:11px;font-weight:bold;color:#b91c1c;text-transform:uppercase;margin-bottom:4px;">No reclamaron</div>
+                    ${listaNo}
+                  </div>
+                </div>
+              </div>`
+          })
+          .join('')
+
+        return `
+          <div style="margin-top:18px;">
+            <h3 style="background:#0A1156;color:#fff;padding:6px 12px;border-radius:6px;font-size:14px;margin:0 0 10px 0;">
+              Día: ${escapeHtml(dia.fecha)}
+            </h3>
+            ${bloquesHtml}
+          </div>`
+      })
+      .join('')
+
+    ventana.document.write(`
+      <!DOCTYPE html>
+      <html lang="es">
+      <head>
+        <meta charset="UTF-8" />
+        <title>Acta de Liquidación - ${escapeHtml(viajeActual?.nombre || 'ASOATURS')}</title>
+        <style>
+          body { font-family: Arial, sans-serif; color: #0f172a; margin: 24px; }
+          h1 { margin: 0; color: #0A1156; font-size: 20px; }
+          .sub { color: #475569; font-size: 13px; margin: 4px 0 16px 0; }
+          table { width: 100%; border-collapse: collapse; margin-bottom: 18px; }
+          th, td { border: 1px solid #cbd5e1; padding: 8px; font-size: 13px; text-align: left; }
+          th { background: #f1f5f9; color: #0A1156; }
+          .totales { background: #eef2ff; font-weight: bold; }
+          @media print { body { margin: 12px; } }
+        </style>
+      </head>
+      <body>
+        <h1>ASOATURS Pass — Acta de Consumos y Liquidación</h1>
+        <div class="sub">
+          <strong>Viaje:</strong> ${escapeHtml(viajeActual?.nombre || '-')} &nbsp;|&nbsp;
+          <strong>Periodo:</strong> ${escapeHtml(tituloPeriodo)} &nbsp;|&nbsp;
+          <strong>Pasajeros en viaje:</strong> ${pasajeros.length}
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Servicio</th>
+              <th style="text-align:center;">Total Entregados (A Pagar)</th>
+              <th style="text-align:center;">No Reclamados</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filasResumenHtml}
+            <tr class="totales">
+              <td>GRAN TOTAL</td>
+              <td style="text-align:center;color:#047857;">${resumenLiquidacion.totalSi}</td>
+              <td style="text-align:center;color:#b91c1c;">${resumenLiquidacion.totalNo}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        ${detalleDiasHtml}
+      </body>
+      </html>
+    `)
+    ventana.document.close()
+    ventana.focus()
+    setTimeout(() => {
+      ventana.print()
+    }, 300)
+  }
 
   // --- Cálculos Pestaña 2 (Pasajeros y Saldos) ---
   const busesDisponibles = useMemo(() => {
@@ -337,7 +539,7 @@ export default function ReportesYControl({ onVolver }) {
     return pasajerosFiltrados
   }, [pasajeros, pasajerosFiltrados, seleccionadosQr])
 
-  // --- Acciones Pestaña 2 (Saldos, WhatsApp, Escarapelas) ---
+  // --- Acciones Pestaña 2 ---
   const marcarSaldoPagado = async (pasajero) => {
     const pagado = !pasajero.saldo_pagado
     setPasajeros((prev) =>
@@ -572,7 +774,7 @@ export default function ReportesYControl({ onVolver }) {
   return (
     <div className="w-full max-w-5xl mx-auto min-w-0 overflow-x-hidden space-y-5">
       {/* Encabezado: Volver + Selector de Viaje */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 no-imprimir">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <button
           type="button"
           onClick={onVolver}
@@ -596,7 +798,7 @@ export default function ReportesYControl({ onVolver }) {
       </div>
 
       {/* Navegación clara de 3 pestañas */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 no-imprimir">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         <button
           type="button"
           onClick={() => {
@@ -648,7 +850,7 @@ export default function ReportesYControl({ onVolver }) {
 
       {aviso && (
         <div
-          className={`px-4 py-3 rounded-xl font-bold text-sm flex items-center gap-2 no-imprimir ${
+          className={`px-4 py-3 rounded-xl font-bold text-sm flex items-center gap-2 ${
             aviso.tipo === 'ok'
               ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
               : 'bg-red-50 text-red-800 border border-red-200'
@@ -664,38 +866,69 @@ export default function ReportesYControl({ onVolver }) {
          ======================================================= */}
       {pestana === 'CONSUMOS' && (
         <div className="space-y-4">
-          <div className="bg-white p-4 rounded-2xl border-2 border-slate-200 space-y-3 no-imprimir">
+          {/* Controles de filtro */}
+          <div className="bg-white p-4 rounded-2xl border-2 border-slate-200 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-3">
-                <input
-                  type="date"
-                  disabled={verTodoElViaje}
-                  value={fechaFiltro}
-                  onChange={(e) => setFechaFiltro(e.target.value)}
-                  className="px-3 py-2 border-2 border-slate-300 rounded-xl text-sm font-bold text-[#0A1156] disabled:opacity-40"
-                />
-                <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 cursor-pointer">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVerTodoElViaje(false)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border-2 ${
+                    !verTodoElViaje
+                      ? 'bg-[#0A1156] text-white border-[#0A1156]'
+                      : 'bg-slate-50 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  Por Día
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerTodoElViaje(true)
+                    setServicioFiltro('TODOS')
+                  }}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border-2 ${
+                    verTodoElViaje
+                      ? 'bg-[#0A1156] text-white border-[#0A1156]'
+                      : 'bg-slate-50 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  Todo el Viaje
+                </button>
+
+                {!verTodoElViaje && (
                   <input
-                    type="checkbox"
-                    checked={verTodoElViaje}
-                    onChange={(e) => setVerTodoElViaje(e.target.checked)}
-                    className="w-4 h-4 accent-[#4C1D95]"
+                    type="date"
+                    value={fechaFiltro}
+                    onChange={(e) => setFechaFiltro(e.target.value)}
+                    className="px-3 py-1.5 border-2 border-slate-300 rounded-xl text-sm font-bold text-[#0A1156]"
                   />
-                  Ver todo el viaje
-                </label>
+                )}
               </div>
 
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-[#0A1156] hover:bg-slate-900 text-white font-bold rounded-xl text-sm"
+                onClick={imprimirActaPdf}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-[#4C1D95] hover:bg-purple-900 text-white font-extrabold rounded-xl text-sm shadow-sm"
               >
                 <Printer className="w-4 h-4" />
-                Imprimir Acta / PDF
+                Generar Acta / PDF
               </button>
             </div>
 
-            <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-100">
+            {/* Filtro de Servicios */}
+            <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setServicioFiltro('TODOS')}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition ${
+                  servicioFiltro === 'TODOS'
+                    ? 'bg-[#4C1D95] text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                TODOS LOS SERVICIOS
+              </button>
               {opcionesServicio.map((srv) => (
                 <button
                   key={srv}
@@ -713,89 +946,144 @@ export default function ReportesYControl({ onVolver }) {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-4 text-center">
-              <div className="text-xs font-extrabold text-emerald-800 uppercase">
-                🟢 Sí reclamaron ({servicioFiltro})
-              </div>
-              <div className="text-3xl font-black text-emerald-700 mt-1">
-                {logsServicio.length}
-              </div>
+          {/* Tabla Resumen de Liquidación (Cuentas) */}
+          <div className="bg-white rounded-2xl border-2 border-slate-200 overflow-hidden">
+            <div className="bg-slate-100 px-4 py-3 font-extrabold text-[#0A1156] text-sm">
+              Resumen de Cuentas — {verTodoElViaje ? 'Todo el viaje' : fechaFiltro}
             </div>
-
-            <div className="bg-red-50 border-2 border-red-300 rounded-2xl p-4 text-center">
-              <div className="text-xs font-extrabold text-red-800 uppercase">
-                🔴 No reclamaron
-              </div>
-              <div className="text-3xl font-black text-red-700 mt-1">
-                {verTodoElViaje ? '-' : faltantesConsumo.length}
-              </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b bg-slate-50 text-slate-600 text-xs uppercase">
+                  <tr>
+                    <th className="p-3">Servicio</th>
+                    <th className="p-3 text-center">🟢 Entregados (A pagar)</th>
+                    <th className="p-3 text-center">🔴 No reclamados</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {resumenLiquidacion.filas.map((f) => (
+                    <tr key={f.servicio}>
+                      <td className="p-3 font-bold text-[#0A1156]">{f.servicio}</td>
+                      <td className="p-3 text-center font-extrabold text-emerald-700">{f.si}</td>
+                      <td className="p-3 text-center font-bold text-red-700">{f.no}</td>
+                    </tr>
+                  ))}
+                  <tr className="bg-purple-50 font-black">
+                    <td className="p-3 text-[#0A1156]">GRAN TOTAL</td>
+                    <td className="p-3 text-center text-emerald-800 text-base">
+                      {resumenLiquidacion.totalSi}
+                    </td>
+                    <td className="p-3 text-center text-red-800 text-base">
+                      {resumenLiquidacion.totalNo}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border-2 border-slate-200 p-4 space-y-2">
-            <h3 className="font-extrabold text-[#0A1156] text-base">
-              Entregas registradas — {servicioFiltro} ({verTodoElViaje ? 'Todo el viaje' : fechaFiltro})
-            </h3>
-            {logsServicio.length === 0 ? (
-              <p className="text-sm text-slate-500 py-2">
-                No hay registros de {servicioFiltro} en esta fecha.
-              </p>
-            ) : (
-              <div className="divide-y text-sm">
-                {logsServicio.map((log) => {
-                  const pax = mapaPasajeros[log.passenger_id]
-                  const crm = pax?.clients_crm || {}
-                  return (
-                    <div key={log.id} className="py-2.5 flex items-center justify-between gap-2">
-                      <div>
-                        <div className="font-bold text-slate-900">
-                          {crm.nombre_completo || 'Pasajero'}
-                        </div>
-                        <div className="text-xs text-slate-500">
-                          CC {crm.cedula || '-'} · {log.fecha}
-                          {log.marcado_por?.startsWith('TOKEN:') ? ' · 🔓 Con permiso' : ''}
-                        </div>
-                      </div>
-                      <div className="text-xs font-bold text-emerald-700 shrink-0">
-                        {new Date(log.marcado_at).toLocaleTimeString('es-CO', {
-                          hour: '2-digit',
-                          minute: '2-digit'
-                        })}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
+          {/* Detalle Día por Día: Quién comió y quién no */}
+          <div className="space-y-4">
+            {reportePorDia.map((dia) => (
+              <div
+                key={dia.fecha}
+                className="bg-white rounded-2xl border-2 border-slate-200 overflow-hidden"
+              >
+                <div className="bg-[#0A1156] text-white px-4 py-2.5 font-extrabold text-sm">
+                  📅 Día: {dia.fecha}
+                </div>
 
-          {!verTodoElViaje && (
-            <div className="bg-white rounded-2xl border-2 border-red-200 p-4 space-y-2">
-              <h3 className="font-extrabold text-red-800 text-base">
-                Quiénes no reclamaron ({faltantesConsumo.length})
-              </h3>
-              {faltantesConsumo.length === 0 ? (
-                <p className="text-sm text-emerald-700 font-bold">¡Reclamaron todos!</p>
-              ) : (
-                <div className="divide-y text-sm">
-                  {faltantesConsumo.map((p) => (
-                    <div key={p.id} className="py-2.5 flex items-center justify-between gap-2">
-                      <div>
-                        <div className="font-bold text-slate-900">
-                          {p.clients_crm?.nombre_completo}
-                        </div>
-                        <div className="text-xs text-slate-500">
-                          CC {p.clients_crm?.cedula} · {p.bus_asignado || 'Sin bus'}
+                <div className="p-4 space-y-4">
+                  {dia.bloques.map((b) => (
+                    <div
+                      key={`${dia.fecha}-${b.servicio}`}
+                      className="border-2 border-slate-100 rounded-xl p-3 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b">
+                        <span className="font-extrabold text-[#0A1156] text-sm">{b.servicio}</span>
+                        <div className="flex gap-2 text-xs font-extrabold">
+                          <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800">
+                            🟢 Sí: {b.logsBloque.length}
+                          </span>
+                          <span className="px-2.5 py-1 rounded-full bg-red-100 text-red-800">
+                            🔴 No: {b.noReclamaron.length}
+                          </span>
                         </div>
                       </div>
-                      <span className="text-xs font-bold text-red-700">Pendiente</span>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                        {/* Sí reclamaron */}
+                        <div>
+                          <div className="text-xs font-extrabold text-emerald-800 uppercase mb-1.5">
+                            Sí reclamaron ({b.logsBloque.length})
+                          </div>
+                          {b.logsBloque.length === 0 ? (
+                            <p className="text-xs text-slate-400">Ninguno registrado.</p>
+                          ) : (
+                            <div className="divide-y max-h-48 overflow-y-auto pr-1">
+                              {b.logsBloque.map((log) => {
+                                const pax = mapaPasajeros[log.passenger_id]
+                                const crm = pax?.clients_crm || {}
+                                return (
+                                  <div
+                                    key={log.id}
+                                    className="py-1.5 flex items-center justify-between gap-2"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="font-bold text-slate-900 truncate">
+                                        {crm.nombre_completo || 'Pasajero'}
+                                      </div>
+                                      <div className="text-[11px] text-slate-500">
+                                        CC {crm.cedula || '-'}
+                                        {log.marcado_por?.startsWith('TOKEN:')
+                                          ? ' · 🔓 Permiso'
+                                          : ''}
+                                      </div>
+                                    </div>
+                                    <span className="text-xs font-bold text-emerald-700 shrink-0">
+                                      {new Date(log.marcado_at).toLocaleTimeString('es-CO', {
+                                        hour: '2-digit',
+                                        minute: '2-digit'
+                                      })}
+                                    </span>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* No reclamaron */}
+                        <div>
+                          <div className="text-xs font-extrabold text-red-800 uppercase mb-1.5">
+                            No reclamaron ({b.noReclamaron.length})
+                          </div>
+                          {b.noReclamaron.length === 0 ? (
+                            <p className="text-xs text-emerald-700 font-bold">
+                              ¡Reclamaron todos!
+                            </p>
+                          ) : (
+                            <div className="divide-y max-h-48 overflow-y-auto pr-1">
+                              {b.noReclamaron.map((p) => (
+                                <div key={p.id} className="py-1.5">
+                                  <div className="font-semibold text-slate-800 truncate">
+                                    {p.clients_crm?.nombre_completo}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    CC {p.clients_crm?.cedula} · {p.bus_asignado || 'Sin bus'}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
-          )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -804,7 +1092,6 @@ export default function ReportesYControl({ onVolver }) {
          ======================================================= */}
       {pestana === 'PASAJEROS' && (
         <div className="space-y-4">
-          {/* Resumen ejecutivo */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <div className="bg-white p-4 rounded-2xl border-2 border-slate-200">
               <div className="flex items-center gap-1.5 text-slate-500 text-xs font-bold">
@@ -847,7 +1134,6 @@ export default function ReportesYControl({ onVolver }) {
             </div>
           </div>
 
-          {/* Buscador + Filtros + Impresión */}
           <div className="bg-white p-4 rounded-2xl border-2 border-slate-200 space-y-3">
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
@@ -902,7 +1188,6 @@ export default function ReportesYControl({ onVolver }) {
             </div>
           </div>
 
-          {/* Tabla ordenada de pasajeros */}
           <div className="bg-white rounded-2xl border-2 border-slate-200 overflow-hidden">
             {cargando ? (
               <p className="p-6 text-slate-500">Cargando pasajeros...</p>
@@ -1258,7 +1543,7 @@ export default function ReportesYControl({ onVolver }) {
         </div>
       )}
 
-      {/* Modal Impresión PDF */}
+      {/* Modal Impresión PDF Escarapelas */}
       {modalImpresion && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50 modal-impresion-escarapelas">
           <div className="bg-white rounded-2xl p-6 max-w-5xl w-full max-h-[92vh] overflow-y-auto space-y-4">
