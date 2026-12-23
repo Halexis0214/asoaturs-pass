@@ -4,9 +4,11 @@ import { useEffect, useState, useCallback, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
 import EscanerQrCamara from './EscanerQrCamara'
 import {
+  AlertTriangle,
   ArrowLeft,
   Bus,
   CheckCircle2,
+  Compass,
   Copy,
   DollarSign,
   Download,
@@ -16,8 +18,12 @@ import {
   QrCode,
   Search,
   Share2,
-  Users
+  Users,
+  Utensils,
+  XCircle
 } from 'lucide-react'
+
+const SERVICIOS_COMIDA = ['DESAYUNO', 'REFRIGERIO', 'ALMUERZO', 'CENA']
 
 function normalizarTelefonoCo(raw) {
   const digits = String(raw || '').replace(/\D/g, '')
@@ -34,6 +40,10 @@ function extraerTelefonoEmergencia(contacto) {
 
 function claveLocalStorage(viajeId) {
   return `asoaturs_wa_logs_${viajeId}`
+}
+
+function claveServicio(categoria, servicio, passengerId) {
+  return `${categoria}:${String(servicio).toUpperCase()}:${passengerId}`
 }
 
 async function generarPngEscarapela(pasajero, nombreViaje) {
@@ -105,10 +115,17 @@ async function generarPngEscarapela(pasajero, nombreViaje) {
 }
 
 export default function ViajesDeHoy({ onVolver }) {
+  const hoyIso = new Date().toISOString().slice(0, 10)
+
   const [viajes, setViajes] = useState([])
   const [viajeId, setViajeId] = useState('')
   const [pasajeros, setPasajeros] = useState([])
   const [enviosGrupo, setEnviosGrupo] = useState({})
+  const [serviceLogs, setServiceLogs] = useState([])
+  const [fechaOperacion, setFechaOperacion] = useState(hoyIso)
+  const [modoOperacion, setModoOperacion] = useState({ categoria: 'BUS', servicio: 'BUS' })
+  const [soloFaltantes, setSoloFaltantes] = useState(false)
+
   const [busFiltro, setBusFiltro] = useState('TODOS')
   const [busqueda, setBusqueda] = useState('')
   const [qrInput, setQrInput] = useState('')
@@ -123,8 +140,6 @@ export default function ViajesDeHoy({ onVolver }) {
   const [mensajeWhatsApp, setMensajeWhatsApp] = useState('')
   const [confirmarReenvio, setConfirmarReenvio] = useState(false)
   const [generandoPng, setGenerandoPng] = useState(false)
-
-  const hoyIso = new Date().toISOString().slice(0, 10)
 
   const cargarViajes = useCallback(async () => {
     setCargando(true)
@@ -141,6 +156,22 @@ export default function ViajesDeHoy({ onVolver }) {
     }
     setCargando(false)
   }, [hoyIso])
+
+  const cargarServiceLogs = useCallback(async (id, fecha) => {
+    if (!id || !fecha) {
+      setServiceLogs([])
+      return
+    }
+    const { data, error } = await supabase
+      .from('trip_service_logs')
+      .select('id, passenger_id, fecha, categoria, servicio, marcado_por, marcado_at')
+      .eq('trip_id', id)
+      .eq('fecha', fecha)
+
+    if (!error && data) {
+      setServiceLogs(data)
+    }
+  }, [])
 
   const cargarPasajeros = useCallback(async (id) => {
     if (!id) {
@@ -207,7 +238,13 @@ export default function ViajesDeHoy({ onVolver }) {
   useEffect(() => {
     cargarPasajeros(viajeId)
     setSeleccionadosQr([])
+    setModoOperacion({ categoria: 'BUS', servicio: 'BUS' })
+    setSoloFaltantes(false)
   }, [viajeId, cargarPasajeros])
+
+  useEffect(() => {
+    cargarServiceLogs(viajeId, fechaOperacion)
+  }, [viajeId, fechaOperacion, cargarServiceLogs])
 
   const viajeActual = useMemo(
     () => viajes.find((v) => v.id === viajeId) || null,
@@ -219,11 +256,89 @@ export default function ViajesDeHoy({ onVolver }) {
     return ['TODOS', ...Array.from(set)]
   }, [pasajeros])
 
+  const toursDisponibles = useMemo(() => {
+    const set = new Set()
+    if (Array.isArray(viajeActual?.excursiones_extras)) {
+      viajeActual.excursiones_extras.forEach((ex) => {
+        if (ex && String(ex).trim()) set.add(String(ex).trim())
+      })
+    }
+    pasajeros.forEach((p) => {
+      if (Array.isArray(p.excursiones_asignadas)) {
+        p.excursiones_asignadas.forEach((ex) => {
+          if (ex && String(ex).trim()) set.add(String(ex).trim())
+        })
+      }
+    })
+    return Array.from(set)
+  }, [pasajeros, viajeActual])
+
+  const mapaLogs = useMemo(() => {
+    const mapa = {}
+    serviceLogs.forEach((log) => {
+      mapa[claveServicio(log.categoria, log.servicio, log.passenger_id)] = log
+    })
+    return mapa
+  }, [serviceLogs])
+
+  const logsPorPasajero = useMemo(() => {
+    const mapa = {}
+    serviceLogs.forEach((log) => {
+      if (!mapa[log.passenger_id]) mapa[log.passenger_id] = []
+      mapa[log.passenger_id].push(log)
+    })
+    return mapa
+  }, [serviceLogs])
+
+  const pasajeroTieneTour = (pasajero, nombreTour) => {
+    const extras = Array.isArray(pasajero.excursiones_asignadas)
+      ? pasajero.excursiones_asignadas
+      : []
+    return extras.some(
+      (ex) => String(ex || '').trim().toLowerCase() === String(nombreTour || '').trim().toLowerCase()
+    )
+  }
+
+  const estaCumplidoModo = useCallback(
+    (pasajero) => {
+      if (modoOperacion.categoria === 'BUS') {
+        return Boolean(pasajero.check_in)
+      }
+      return Boolean(
+        mapaLogs[claveServicio(modoOperacion.categoria, modoOperacion.servicio, pasajero.id)]
+      )
+    },
+    [modoOperacion, mapaLogs]
+  )
+
+  const pasajerosElegiblesModo = useMemo(() => {
+    if (modoOperacion.categoria === 'TOUR') {
+      return pasajeros.filter((p) => pasajeroTieneTour(p, modoOperacion.servicio))
+    }
+    return pasajeros
+  }, [pasajeros, modoOperacion])
+
+  const conteoModo = useMemo(() => {
+    const total = pasajerosElegiblesModo.length
+    const listos = pasajerosElegiblesModo.filter((p) => estaCumplidoModo(p)).length
+    return {
+      total,
+      listos,
+      faltantes: Math.max(0, total - listos)
+    }
+  }, [pasajerosElegiblesModo, estaCumplidoModo])
+
   const pasajerosFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase()
     return pasajeros.filter((p) => {
       const busOk = busFiltro === 'TODOS' || (p.bus_asignado || 'Sin bus') === busFiltro
       if (!busOk) return false
+      if (modoOperacion.categoria === 'TOUR' && !pasajeroTieneTour(p, modoOperacion.servicio)) {
+        return false
+      }
+      if (soloFaltantes && estaCumplidoModo(p)) {
+        return false
+      }
       if (!q) return true
       const nombre = (p.clients_crm?.nombre_completo || '').toLowerCase()
       const cedula = (p.clients_crm?.cedula || '').toLowerCase()
@@ -236,7 +351,7 @@ export default function ViajesDeHoy({ onVolver }) {
         grupo.includes(q)
       )
     })
-  }, [pasajeros, busFiltro, busqueda])
+  }, [pasajeros, busFiltro, busqueda, modoOperacion, soloFaltantes, estaCumplidoModo])
 
   const metricas = useMemo(() => {
     const total = pasajeros.length
@@ -268,11 +383,108 @@ export default function ViajesDeHoy({ onVolver }) {
       return
     }
 
+    const crm = pasajero.clients_crm || {}
+    const debeSaldo = !pasajero.saldo_pagado && Number(pasajero.saldo_pendiente || 0) > 0
+    const detalleSaldo = debeSaldo
+      ? `⚠️ SALDO PENDIENTE: $${Number(pasajero.saldo_pendiente).toLocaleString('es-CO')}`
+      : null
+    const detalleAlergia =
+      crm.alergias && crm.alergias.toLowerCase() !== 'ninguna'
+        ? `⚠️ ALERGIA: ${crm.alergias} (RH ${crm.rh || '-'})`
+        : null
+
     setAviso({
-      tipo: 'ok',
-      texto: `${pasajero.clients_crm?.nombre_completo || 'Pasajero'} marcado como ${
+      tipo: debeSaldo ? 'alerta' : 'ok',
+      texto: `${crm.nombre_completo || 'Pasajero'} marcado como ${
         nuevoEstado ? 'A BORDO' : 'PENDIENTE'
-      }.`
+      }.`,
+      detalles: [detalleSaldo, detalleAlergia].filter(Boolean)
+    })
+  }
+
+  const toggleServicioPasajero = async (pasajero, categoria, servicio, desdeEscaner = false) => {
+    const crm = pasajero.clients_crm || {}
+    const key = claveServicio(categoria, servicio, pasajero.id)
+    const existente = mapaLogs[key]
+
+    if (categoria === 'TOUR' && !pasajeroTieneTour(pasajero, servicio)) {
+      setAviso({
+        tipo: 'error',
+        texto: `❌ SERVICIO NO INCLUIDO — ${crm.nombre_completo || 'Pasajero'} no tiene asignado "${servicio}".`
+      })
+      return
+    }
+
+    if (existente) {
+      if (desdeEscaner) {
+        const hora = new Date(existente.marcado_at).toLocaleTimeString('es-CO', {
+          hour: '2-digit',
+          minute: '2-digit'
+        })
+        setAviso({
+          tipo: 'error',
+          texto: `❌ RECLAMO DUPLICADO — ${crm.nombre_completo || 'Pasajero'} ya reclamo ${servicio} hoy a las ${hora}.`
+        })
+        return
+      }
+
+      const { error } = await supabase
+        .from('trip_service_logs')
+        .delete()
+        .eq('id', existente.id)
+
+      if (error) {
+        setAviso({ tipo: 'error', texto: 'No se pudo deshacer el registro. Intenta de nuevo.' })
+        return
+      }
+
+      setServiceLogs((prev) => prev.filter((item) => item.id !== existente.id))
+      setAviso({
+        tipo: 'ok',
+        texto: `Se quito el registro de ${servicio} para ${crm.nombre_completo || 'Pasajero'}.`
+      })
+      return
+    }
+
+    const { data: userData } = await supabase.auth.getUser()
+    const marcadoPor = userData?.user?.email || null
+
+    const { data: insertado, error } = await supabase
+      .from('trip_service_logs')
+      .insert({
+        trip_id: viajeId,
+        passenger_id: pasajero.id,
+        fecha: fechaOperacion,
+        categoria,
+        servicio: String(servicio).toUpperCase(),
+        marcado_por: marcadoPor
+      })
+      .select('id, passenger_id, fecha, categoria, servicio, marcado_por, marcado_at')
+      .single()
+
+    if (error) {
+      if (error.code === '23505') {
+        setAviso({
+          tipo: 'error',
+          texto: `❌ RECLAMO DUPLICADO — ${crm.nombre_completo || 'Pasajero'} ya reclamo ${servicio} hoy.`
+        })
+        await cargarServiceLogs(viajeId, fechaOperacion)
+        return
+      }
+      setAviso({ tipo: 'error', texto: 'No se pudo guardar el registro en Supabase.' })
+      return
+    }
+
+    setServiceLogs((prev) => [...prev, insertado])
+
+    const tieneAlergia = crm.alergias && crm.alergias.toLowerCase() !== 'ninguna'
+    setAviso({
+      tipo: tieneAlergia ? 'alerta' : 'ok',
+      texto: `✅ AUTORIZADO (${servicio}) — ${crm.nombre_completo || 'Pasajero'}`,
+      detalles: [
+        tieneAlergia ? `⚠️ ATENCION COCINA / ALERGIA: ${crm.alergias}` : null,
+        crm.rh ? `RH: ${crm.rh}` : null
+      ].filter(Boolean)
     })
   }
 
@@ -290,15 +502,24 @@ export default function ViajesDeHoy({ onVolver }) {
       if (!encontrado) {
         setAviso({
           tipo: 'error',
-          texto: `No se encontro pasajero con codigo "${codigoCrudo}".`
+          texto: `❌ NO PERTENECE A ESTE VIAJE — No se encontro pasajero con codigo "${codigoCrudo}".`
         })
         return
       }
 
-      await toggleCheckIn(encontrado, true)
+      if (modoOperacion.categoria === 'BUS') {
+        await toggleCheckIn(encontrado, true)
+      } else {
+        await toggleServicioPasajero(
+          encontrado,
+          modoOperacion.categoria,
+          modoOperacion.servicio,
+          true
+        )
+      }
       setQrInput('')
     },
-    [pasajeros, viajeId]
+    [pasajeros, viajeId, modoOperacion, fechaOperacion, mapaLogs]
   )
 
   const procesarQr = async (e) => {
@@ -541,8 +762,16 @@ export default function ViajesDeHoy({ onVolver }) {
     }
   }
 
+  const etiquetaModoActivo =
+    modoOperacion.categoria === 'BUS'
+      ? 'Abordaje Bus'
+      : modoOperacion.categoria === 'COMIDA'
+      ? `Comida: ${modoOperacion.servicio}`
+      : `Tour: ${modoOperacion.servicio}`
+
   return (
-    <div className="w-full max-w-full min-w-0 overflow-x-hidden space-y-6">
+    <div className="w-full max-w-full min-w-0 overflow-x-hidden space-y-5">
+      {/* Encabezado: Volver + Selector de Viaje */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 min-w-0">
         <button
           type="button"
@@ -572,7 +801,7 @@ export default function ViajesDeHoy({ onVolver }) {
         </div>
       </div>
 
-      {/* KPIs */}
+      {/* KPIs Generales */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 min-w-0">
         <div className="bg-white p-4 sm:p-5 rounded-2xl border-2 border-slate-200 min-w-0">
           <div className="flex items-center gap-2 text-slate-500 text-xs sm:text-sm font-bold truncate">
@@ -587,7 +816,7 @@ export default function ViajesDeHoy({ onVolver }) {
         <div className="bg-white p-4 sm:p-5 rounded-2xl border-2 border-slate-200 min-w-0">
           <div className="flex items-center gap-2 text-slate-500 text-xs sm:text-sm font-bold truncate">
             <Bus className="w-4 h-4 text-[#0095C8] shrink-0" />
-            <span className="truncate">Faltantes</span>
+            <span className="truncate">Faltantes Bus</span>
           </div>
           <div className="text-2xl sm:text-3xl font-extrabold text-amber-600 mt-1 truncate">
             {Math.max(0, metricas.total - metricas.abordaron)}
@@ -615,16 +844,146 @@ export default function ViajesDeHoy({ onVolver }) {
         </div>
       </div>
 
-      {/* Escaner QR / Cedula + Filtros */}
+      {/* Control Operativo: Bus, Comidas (con Refrigerio) y Tours */}
       <div className="bg-white p-4 sm:p-6 rounded-2xl border-2 border-slate-200 space-y-4 min-w-0">
-        <form onSubmit={procesarQr} className="flex flex-col sm:flex-row gap-3 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div>
+            <h2 className="text-base sm:text-lg font-extrabold text-[#0A1156]">
+              ¿Qué servicio estás controlando ahora?
+            </h2>
+            <p className="text-xs text-slate-500">
+              Lo que escanees o marques abajo se guardará en <strong>{etiquetaModoActivo}</strong>.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <label htmlFor="fecha-op" className="text-xs font-bold text-slate-600">
+              Día:
+            </label>
+            <input
+              id="fecha-op"
+              type="date"
+              value={fechaOperacion}
+              onChange={(e) => setFechaOperacion(e.target.value)}
+              className="px-3 py-1.5 border-2 border-slate-300 rounded-xl text-sm font-bold text-[#0A1156]"
+            />
+          </div>
+        </div>
+
+        {/* Botones de Bus + Comidas */}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setModoOperacion({ categoria: 'BUS', servicio: 'BUS' })
+              setSoloFaltantes(false)
+            }}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition ${
+              modoOperacion.categoria === 'BUS'
+                ? 'bg-[#0A1156] text-white shadow'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <Bus className="w-4 h-4" />
+            Bus (Check-In)
+          </button>
+
+          {SERVICIOS_COMIDA.map((comida) => {
+            const activo =
+              modoOperacion.categoria === 'COMIDA' && modoOperacion.servicio === comida
+            return (
+              <button
+                key={comida}
+                type="button"
+                onClick={() => {
+                  setModoOperacion({ categoria: 'COMIDA', servicio: comida })
+                  setSoloFaltantes(false)
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition ${
+                  activo
+                    ? 'bg-[#4C1D95] text-white shadow'
+                    : 'bg-purple-50 text-[#4C1D95] hover:bg-purple-100'
+                }`}
+              >
+                <Utensils className="w-4 h-4" />
+                {comida}
+              </button>
+            )
+          })}
+        </div>
+
+        {/* Botones de Tours / Entradas del viaje */}
+        {toursDisponibles.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <span className="text-xs font-extrabold uppercase text-slate-500 flex items-center gap-1">
+              <Compass className="w-3.5 h-3.5" />
+              Tours / Entradas:
+            </span>
+            {toursDisponibles.map((tour) => {
+              const activo =
+                modoOperacion.categoria === 'TOUR' && modoOperacion.servicio === tour
+              return (
+                <button
+                  key={tour}
+                  type="button"
+                  onClick={() => {
+                    setModoOperacion({ categoria: 'TOUR', servicio: tour })
+                    setSoloFaltantes(false)
+                  }}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-extrabold transition ${
+                    activo
+                      ? 'bg-sky-600 text-white shadow'
+                      : 'bg-sky-50 text-sky-800 hover:bg-sky-100'
+                  }`}
+                >
+                  {tour}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {/* Contadores en vivo Verde / Rojo del servicio activo */}
+        <div className="grid grid-cols-2 gap-3 pt-1">
+          <div className="rounded-xl bg-emerald-50 border-2 border-emerald-200 p-3 flex items-center justify-between">
+            <div>
+              <div className="text-xs font-bold text-emerald-800 uppercase">🟢 Listos</div>
+              <div className="text-2xl font-extrabold text-emerald-700">
+                {conteoModo.listos} / {conteoModo.total}
+              </div>
+            </div>
+            <CheckCircle2 className="w-7 h-7 text-emerald-500 shrink-0" />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setSoloFaltantes((prev) => !prev)}
+            className={`rounded-xl border-2 p-3 flex items-center justify-between text-left transition ${
+              soloFaltantes
+                ? 'bg-red-600 border-red-700 text-white'
+                : 'bg-red-50 border-red-200 text-red-800 hover:bg-red-100'
+            }`}
+          >
+            <div>
+              <div className="text-xs font-bold uppercase">
+                🔴 Faltan {soloFaltantes ? '(Filtrado)' : '(Tocar para ver)'}
+              </div>
+              <div className="text-2xl font-extrabold">{conteoModo.faltantes}</div>
+            </div>
+            <AlertTriangle
+              className={`w-7 h-7 shrink-0 ${soloFaltantes ? 'text-white' : 'text-red-500'}`}
+            />
+          </button>
+        </div>
+
+        {/* Escáner QR / Cédula */}
+        <form onSubmit={procesarQr} className="flex flex-col sm:flex-row gap-3 min-w-0 pt-2">
           <div className="flex-1 min-w-0 relative">
             <QrCode className="w-5 h-5 text-slate-400 absolute left-3.5 top-3.5" />
             <input
               type="text"
               value={qrInput}
               onChange={(e) => setQrInput(e.target.value)}
-              placeholder="Escanear QR o digitar cedula para check-in rapido..."
+              placeholder={`Escanear QR o cedula para ${etiquetaModoActivo}...`}
               className="w-full min-w-0 max-w-full pl-11 pr-4 py-3 border-2 border-slate-300 rounded-xl font-semibold text-sm sm:text-base"
             />
           </div>
@@ -633,7 +992,7 @@ export default function ViajesDeHoy({ onVolver }) {
               type="submit"
               className="px-4 sm:px-6 py-3 bg-[#4C1D95] hover:bg-purple-900 text-white font-bold rounded-xl text-sm whitespace-nowrap"
             >
-              Registrar Ingreso
+              Registrar
             </button>
             <button
               type="button"
@@ -660,19 +1019,38 @@ export default function ViajesDeHoy({ onVolver }) {
           </div>
         )}
 
+        {/* Aviso grande de resultado de escaneo */}
         {aviso && (
           <div
-            className={`px-4 py-3 rounded-xl font-bold text-sm flex items-center gap-2 min-w-0 ${
+            className={`px-4 py-3.5 rounded-xl font-bold text-sm space-y-1 min-w-0 border-2 ${
               aviso.tipo === 'ok'
-                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                : 'bg-red-50 text-red-800 border border-red-200'
+                ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                : aviso.tipo === 'alerta'
+                ? 'bg-amber-50 text-amber-950 border-amber-400'
+                : 'bg-red-50 text-red-900 border-red-300'
             }`}
           >
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span className="break-words">{aviso.texto}</span>
+            <div className="flex items-center gap-2">
+              {aviso.tipo === 'error' ? (
+                <XCircle className="w-5 h-5 shrink-0 text-red-600" />
+              ) : aviso.tipo === 'alerta' ? (
+                <AlertTriangle className="w-5 h-5 shrink-0 text-amber-600" />
+              ) : (
+                <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-600" />
+              )}
+              <span className="break-words text-base">{aviso.texto}</span>
+            </div>
+            {Array.isArray(aviso.detalles) && aviso.detalles.length > 0 && (
+              <div className="pl-7 space-y-0.5 text-sm font-extrabold">
+                {aviso.detalles.map((d, i) => (
+                  <div key={i}>{d}</div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
+        {/* Búsqueda + Filtro de buses */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 min-w-0">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
@@ -749,7 +1127,7 @@ export default function ViajesDeHoy({ onVolver }) {
           </p>
         ) : (
           <div className="overflow-x-auto w-full">
-            <table className="w-full text-left text-sm min-w-[680px]">
+            <table className="w-full text-left text-sm min-w-[740px]">
               <thead className="bg-slate-100 text-[#0A1156]">
                 <tr>
                   <th className="p-3 w-10 text-center">
@@ -767,12 +1145,12 @@ export default function ViajesDeHoy({ onVolver }) {
                       aria-label="Seleccionar todos los visibles"
                     />
                   </th>
-                  <th className="p-3">Pasajero</th>
+                  <th className="p-3">Pasajero y Consumos ({fechaOperacion})</th>
                   <th className="p-3">Bus / Hab.</th>
                   <th className="p-3">Medico</th>
-                  <th className="p-3">Extras</th>
+                  <th className="p-3">Tours</th>
                   <th className="p-3">Liquidacion</th>
-                  <th className="p-3 text-center">Check-In</th>
+                  <th className="p-3 text-center">Accion ({etiquetaModoActivo})</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -784,9 +1162,11 @@ export default function ViajesDeHoy({ onVolver }) {
                   const grupo = (p.grupo_familiar || '').trim()
                   const keyRegistro = grupo ? grupo.toLowerCase() : `pax:${p.id}`
                   const logEnvio = enviosGrupo[keyRegistro]
+                  const consumosHoy = logsPorPasajero[p.id] || []
+                  const cumplido = estaCumplidoModo(p)
 
                   return (
-                    <tr key={p.id} className={p.check_in ? 'bg-emerald-50/40' : ''}>
+                    <tr key={p.id} className={cumplido ? 'bg-emerald-50/40' : ''}>
                       <td className="p-3 text-center">
                         <input
                           type="checkbox"
@@ -802,6 +1182,31 @@ export default function ViajesDeHoy({ onVolver }) {
                           CC {crm.cedula}
                           {grupo ? ` · Grupo ${grupo}` : ''}
                         </div>
+                        {/* Etiquetas visibles de consumos del día */}
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          {p.check_in && (
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-800 text-white">
+                              ✅ Bus
+                            </span>
+                          )}
+                          {consumosHoy.map((c) => (
+                            <span
+                              key={c.id}
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                c.categoria === 'COMIDA'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-sky-100 text-sky-800'
+                              }`}
+                            >
+                              ✅ {c.servicio}
+                            </span>
+                          ))}
+                          {!cumplido && (
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">
+                              ⏳ Pendiente {modoOperacion.servicio}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="p-3">
                         <div className="font-semibold">{p.bus_asignado || 'Sin bus'}</div>
@@ -811,7 +1216,15 @@ export default function ViajesDeHoy({ onVolver }) {
                       </td>
                       <td className="p-3 text-xs">
                         <div>RH: {crm.rh || '-'}</div>
-                        <div className="text-slate-500">Alergias: {crm.alergias || 'Ninguna'}</div>
+                        <div
+                          className={
+                            crm.alergias && crm.alergias.toLowerCase() !== 'ninguna'
+                              ? 'text-red-700 font-extrabold'
+                              : 'text-slate-500'
+                          }
+                        >
+                          Alergias: {crm.alergias || 'Ninguna'}
+                        </div>
                       </td>
                       <td className="p-3">
                         <div className="flex flex-wrap gap-1">
@@ -848,14 +1261,31 @@ export default function ViajesDeHoy({ onVolver }) {
                         <div className="flex flex-wrap items-center justify-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => toggleCheckIn(p)}
+                            onClick={() => {
+                              if (modoOperacion.categoria === 'BUS') {
+                                toggleCheckIn(p)
+                              } else {
+                                toggleServicioPasajero(
+                                  p,
+                                  modoOperacion.categoria,
+                                  modoOperacion.servicio,
+                                  false
+                                )
+                              }
+                            }}
                             className={`px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap ${
-                              p.check_in
-                                ? 'bg-emerald-600 text-white'
+                              cumplido
+                                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                                 : 'bg-slate-200 text-slate-800 hover:bg-slate-300'
                             }`}
                           >
-                            {p.check_in ? 'A bordo' : 'Marcar ingreso'}
+                            {modoOperacion.categoria === 'BUS'
+                              ? cumplido
+                                ? 'A bordo'
+                                : 'Marcar ingreso'
+                              : cumplido
+                              ? `✅ ${modoOperacion.servicio}`
+                              : `Marcar ${modoOperacion.servicio}`}
                           </button>
                           <button
                             type="button"
