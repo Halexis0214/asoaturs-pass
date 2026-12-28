@@ -163,40 +163,39 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans flex flex-col">
-      {/* Encabezado Principal con Logo 20 Años */}
+      {/* Encabezado Principal con Logo 20 Años integrado al fondo azul */}
       <header className="bg-[#0A1156] text-white shadow-md border-b-4 border-[#4C1D95]">
         <div className="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="bg-black px-3 py-1.5 rounded-xl border border-purple-500/40 shadow-sm">
-              <div className="relative inline-block scale-110 mr-4 my-1">
-                {esDiciembre && (
-                  <svg
-                    viewBox="0 0 64 64"
-                    className="gorro-navidad w-10 h-10 absolute -top-7 left-[21px] z-10 drop-shadow-md pointer-events-none"
-                    aria-label="Gorro de Navidad"
-                  >
-                    <path
-                      d="M12 44 C14 20, 32 10, 52 22 C44 26, 40 34, 44 44 Z"
-                      fill="#DC2626"
-                    />
-                    <path
-                      d="M16 44 C18 26, 32 18, 48 24 C40 28, 38 36, 41 44 Z"
-                      fill="#B91C1C"
-                      opacity="0.4"
-                    />
-                    <rect x="8" y="40" width="40" height="10" rx="5" fill="#FFFFFF" />
-                    <circle cx="53" cy="23" r="6" fill="#FFFFFF" />
-                  </svg>
-                )}
+            <div className="relative inline-flex items-center mr-2 my-1">
+              {esDiciembre && (
+                <svg
+                  viewBox="0 0 64 64"
+                  className="gorro-navidad w-10 h-10 absolute -top-6 left-[26px] z-10 drop-shadow-md pointer-events-none"
+                  aria-label="Gorro de Navidad"
+                >
+                  <path
+                    d="M12 44 C14 20, 32 10, 52 22 C44 26, 40 34, 44 44 Z"
+                    fill="#DC2626"
+                  />
+                  <path
+                    d="M16 44 C18 26, 32 18, 48 24 C40 28, 38 36, 41 44 Z"
+                    fill="#B91C1C"
+                    opacity="0.4"
+                  />
+                  <rect x="8" y="40" width="40" height="10" rx="5" fill="#FFFFFF" />
+                  <circle cx="53" cy="23" r="6" fill="#FFFFFF" />
+                </svg>
+              )}
 
-                <img
-                  src="/asoaturs.jpg"
-                  alt="ASOATURS 20 Años"
-                  className="h-16 w-auto object-contain mix-blend-screen"
-                  style={{ filter: 'grayscale(1) brightness(7) contrast(2.5)' }}
-                />
-              </div>
+              <img
+                src="/asoaturs.jpg"
+                alt="ASOATURS 20 Años"
+                className="h-16 w-auto object-contain mix-blend-screen select-none"
+                style={{ filter: 'grayscale(1) brightness(1.8) contrast(1.4)' }}
+              />
             </div>
+
             <div>
               <h1 className="text-2xl font-extrabold tracking-tight leading-tight">
                 ASOATURS Pass
@@ -381,3 +380,4 @@ export default function App() {
     </div>
   )
 }
+```[cite: 2, 32]
