@@ -166,7 +166,7 @@ export default function App() {
               {esDiciembre && (
                 <svg
                   viewBox="0 0 64 64"
-                  className="gorro-navidad w-10 h-10 absolute -top-6 left-[26px] z-10 drop-shadow-md pointer-events-none"
+                  className="gorro-navidad w-10 h-10 absolute -top-6 left-[9px] z-10 drop-shadow-md pointer-events-none"
                   aria-label="Gorro de Navidad"
                 >
                   <path

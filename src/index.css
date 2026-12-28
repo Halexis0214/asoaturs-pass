@@ -59,3 +59,18 @@ body,
   max-width: 100%;
   overflow-x: hidden;
 }
+
+
+@keyframes balanceoGorro {
+  0%, 100% {
+    transform: rotate(28deg);
+  }
+  50% {
+    transform: rotate(16deg);
+  }
+}
+
+.gorro-navidad {
+  animation: balanceoGorro 2.2s ease-in-out infinite;
+  transform-origin: bottom center;
+}
