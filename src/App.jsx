@@ -32,7 +32,6 @@ const ROL_ETIQUETAS = {
 }
 
 export default function App() {
-  // Si viene un Link Mágico (?link=...), abrir directo el escáner ciego sin login
   const params = new URLSearchParams(window.location.search)
   const magicToken = params.get('link')
   if (magicToken) {
@@ -43,11 +42,10 @@ export default function App() {
   const [cargandoAuth, setCargandoAuth] = useState(true)
   const [perfilEquipo, setPerfilEquipo] = useState(null)
 
-  const [dbStatus, setDbStatus] = useState('conectando') // 'conectando' | 'ok' | 'error'
+  const [dbStatus, setDbStatus] = useState('conectando')
   const [vista, setVista] = useState('inicio')
   const esDiciembre = new Date().getMonth() === 11
 
-  // 1. Escuchar sesión real de Supabase Auth
   useEffect(() => {
     let montado = true
 
@@ -75,7 +73,6 @@ export default function App() {
     }
   }, [])
 
-  // 2. Probar conexión a Supabase
   useEffect(() => {
     async function probarConexion() {
       const { error } = await supabase.from('trips').select('id').limit(1)
@@ -89,7 +86,6 @@ export default function App() {
     probarConexion()
   }, [])
 
-  // 3. Cargar rol y permisos del usuario autenticado desde team_members
   useEffect(() => {
     const correo = session?.user?.email?.toLowerCase()
     if (!correo) {
@@ -163,11 +159,10 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans flex flex-col">
-      {/* Encabezado Principal con Logo 20 Años integrado al fondo azul */}
-      <header className="bg-[#0A1156] text-white shadow-md border-b-4 border-[#4C1D95]">
+      <header className="isolate bg-[#0A1156] text-white shadow-md border-b-4 border-[#4C1D95]">
         <div className="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="relative inline-flex items-center mr-2 my-1">
+            <div className="relative inline-flex items-center mr-2 my-1 bg-transparent">
               {esDiciembre && (
                 <svg
                   viewBox="0 0 64 64"
@@ -191,8 +186,8 @@ export default function App() {
               <img
                 src="/asoaturs.jpg"
                 alt="ASOATURS 20 Años"
-                className="h-16 w-auto object-contain mix-blend-screen select-none"
-                style={{ filter: 'grayscale(1) brightness(1.8) contrast(1.4)' }}
+                className="h-16 w-auto object-contain mix-blend-lighten select-none"
+                style={{ filter: 'grayscale(1) contrast(2.2) brightness(1.6)' }}
               />
             </div>
 
@@ -235,11 +230,9 @@ export default function App() {
         </div>
       </header>
 
-      {/* Contenido Principal */}
       <main className="max-w-5xl w-full mx-auto px-4 py-8 flex-1">
         {vista === 'inicio' ? (
           <div>
-            {/* Tarjeta de Bienvenida */}
             <div className="bg-white border-2 border-slate-200 rounded-2xl p-6 mb-8 flex flex-col sm:flex-row items-center justify-between gap-6 shadow-sm">
               <div>
                 <span className="inline-block px-3 py-1 bg-purple-100 text-[#4C1D95] text-xs font-bold rounded-full mb-2">
@@ -259,7 +252,6 @@ export default function App() {
               />
             </div>
 
-            {/* Tarjetas del Menú Principal */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {permisos.viajes && (
                 <button
@@ -380,4 +372,3 @@ export default function App() {
     </div>
   )
 }
-```[cite: 2, 32]
