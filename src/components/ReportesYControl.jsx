@@ -150,19 +150,42 @@ async function generarPngEscarapela(pasajero, nombreViaje) {
   ctx.fillRect(18, 112, canvas.width - 36, 6)
 
   if (logoImg) {
+    const boxX = 36
+    const boxY = 32
+    const boxW = 104
+    const boxH = 66
+    const pad = 8
+
     ctx.fillStyle = '#FFFFFF'
-    trazarRectRedondeado(ctx, 36, 32, 66, 66, 12)
+    trazarRectRedondeado(ctx, boxX, boxY, boxW, boxH, 12)
     ctx.fill()
-    ctx.drawImage(logoImg, 42, 38, 54, 54)
+
+    const natW = logoImg.naturalWidth || logoImg.width || boxW
+    const natH = logoImg.naturalHeight || logoImg.height || boxH
+    const escala = Math.min((boxW - pad * 2) / natW, (boxH - pad * 2) / natH)
+    const drawW = natW * escala
+    const drawH = natH * escala
+    const drawX = boxX + (boxW - drawW) / 2
+    const drawY = boxY + (boxH - drawH) / 2
+
+    ctx.drawImage(logoImg, drawX, drawY, drawW, drawH)
+
+    ctx.fillStyle = '#FFFFFF'
+    ctx.font = 'bold 26px sans-serif'
+    ctx.fillText('ASOATURS PASS', boxX + boxW + 16, 62)
+
+    ctx.fillStyle = '#E0E7FF'
+    ctx.font = '600 18px sans-serif'
+    ctx.fillText(String(nombreViaje || 'Viaje').slice(0, 42), boxX + boxW + 16, 90)
+  } else {
+    ctx.fillStyle = '#FFFFFF'
+    ctx.font = 'bold 26px sans-serif'
+    ctx.fillText('ASOATURS PASS', 36, 62)
+
+    ctx.fillStyle = '#E0E7FF'
+    ctx.font = '600 18px sans-serif'
+    ctx.fillText(String(nombreViaje || 'Viaje').slice(0, 44), 36, 90)
   }
-
-  ctx.fillStyle = '#FFFFFF'
-  ctx.font = 'bold 26px sans-serif'
-  ctx.fillText('ASOATURS PASS', logoImg ? 116 : 36, 62)
-
-  ctx.fillStyle = '#E0E7FF'
-  ctx.font = '600 18px sans-serif'
-  ctx.fillText(String(nombreViaje || 'Viaje').slice(0, 44), logoImg ? 116 : 36, 90)
 
   ctx.fillStyle = '#0A1156'
   ctx.font = 'bold 34px sans-serif'
