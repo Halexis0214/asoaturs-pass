@@ -1,5 +1,5 @@
 const CACHE_NAME = 'asoaturs-pass-v2'
-const STATIC_ASSETS = ['/', '/index.html', '/manifest.json', '/logo.png', '/asoaturs.jpg']
+const STATIC_ASSETS = ['/', '/index.html', '/manifest.json', '/logo.png', '/asoaturs-blanco.png.jpg']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

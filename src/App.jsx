@@ -183,12 +183,11 @@ export default function App() {
                 </svg>
               )}
 
-              <img
-                src="/asoaturs.jpg"
-                alt="ASOATURS 20 Años"
-                className="h-16 w-auto object-contain mix-blend-lighten select-none"
-                style={{ filter: 'grayscale(1) contrast(2.2) brightness(1.6)' }}
-              />
+             <img
+              src="/asoaturs-blanco.png"
+              alt="ASOATURS 20 Años"
+              className="h-16 w-auto object-contain select-none"
+            />
             </div>
 
             <div>
