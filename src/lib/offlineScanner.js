@@ -41,6 +41,27 @@ export function guardarColaOffline(clave, eventos) {
   } catch (_) {}
 }
 
+export function exportarColaOfflineJson(clave, nombreArchivo = 'cola_offline_asoaturs.json') {
+  const cola = leerColaOffline(clave)
+  const blob = new Blob([JSON.stringify(cola, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = nombreArchivo
+  a.click()
+  URL.revokeObjectURL(url)
+  return cola.length
+}
+
+export async function solicitarAlmacenamientoPersistente() {
+  try {
+    if (navigator.storage && navigator.storage.persist) {
+      return await navigator.storage.persist()
+    }
+  } catch (_) {}
+  return false
+}
+
 export function emitirAlertaEscaneo(tipo) {
   try {
     if (navigator.vibrate) {

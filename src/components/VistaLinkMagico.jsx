@@ -4,10 +4,12 @@ import EscanerQrCamara from './EscanerQrCamara'
 import {
   emitirAlertaEscaneo,
   encolarEventoOffline,
+  exportarColaOfflineJson,
   guardarColaOffline,
   guardarPaqueteOffline,
   leerColaOffline,
-  leerPaqueteOffline
+  leerPaqueteOffline,
+  solicitarAlmacenamientoPersistente
 } from '../lib/offlineScanner'
 import {
   AlertTriangle,
@@ -16,6 +18,7 @@ import {
   Clock,
   CloudOff,
   CloudUpload,
+  Download,
   KeyRound,
   RefreshCw,
   ShieldCheck,
@@ -87,7 +90,7 @@ export default function VistaLinkMagico({ token }) {
           paqueteRef.current = cached
           setResumen(cached.resumen)
           setErrorLink('')
-        } else if (!resumen) {
+        } else if (!paqueteRef.current?.resumen) {
           setErrorLink('Sin conexión y sin datos descargados aún para este enlace.')
         }
         setCargando(false)
@@ -99,7 +102,6 @@ export default function VistaLinkMagico({ token }) {
       const colaActual = leerColaOffline(claveStorage)
 
       try {
-        // 1. Si hay eventos pendientes en cola, subirlos primero
         if (colaActual.length > 0 || forzarSubida) {
           const { data: syncRes, error: syncErr } = await supabase.rpc(
             'sincronizar_cola_magic_link',
@@ -120,7 +122,6 @@ export default function VistaLinkMagico({ token }) {
           }
         }
 
-        // 2. Descargar último paquete del viaje (nuevos pasajeros, cambios, tokens)
         const { data: pkg, error: pkgErr } = await supabase.rpc(
           'obtener_paquete_offline_magic_link',
           {
@@ -140,26 +141,34 @@ export default function VistaLinkMagico({ token }) {
           if (error || !data?.valido) {
             const cached = leerPaqueteOffline(claveStorage)
             if (cached?.resumen) {
+              paqueteRef.current = cached
               setResumen(cached.resumen)
+              setErrorLink('')
             } else {
               setErrorLink(data?.mensaje || 'Este enlace no es válido o ya venció.')
             }
           } else {
             setResumen(data)
+            setErrorLink('')
           }
         }
       } catch (_) {
         const cached = leerPaqueteOffline(claveStorage)
-        if (cached?.resumen) setResumen(cached.resumen)
+        if (cached?.resumen) {
+          paqueteRef.current = cached
+          setResumen(cached.resumen)
+          setErrorLink('')
+        }
       } finally {
         setCargando(false)
         if (!silencioso) setSincronizando(false)
       }
     },
-    [token, claveStorage, aplicarPaqueteLocal, resumen]
+    [token, claveStorage, aplicarPaqueteLocal]
   )
 
   useEffect(() => {
+    solicitarAlmacenamientoPersistente()
     sincronizarEntradaYSalida({ silencioso: false })
 
     const onOnline = () => {
@@ -193,7 +202,7 @@ export default function VistaLinkMagico({ token }) {
     if (!pkg?.pasajeros?.length) {
       return {
         tipo: 'error',
-        texto: 'Sin internet y sin lista descargada. Conéctate y toca "Sincronizar entrada".'
+        texto: 'Sin internet y sin lista descargada. Conéctate y toca "Sincronizar".'
       }
     }
 
@@ -223,7 +232,12 @@ export default function VistaLinkMagico({ token }) {
       if (logs.some((l) => l.passenger_id === pax.id && l.servicio === srv)) {
         return { tipo: 'error', texto: `❌ RECLAMO DUPLICADO — Ya reclamó ${srv} hoy.` }
       }
-      logs.push({ passenger_id: pax.id, categoria: cat, servicio: srv, marcado_at: new Date().toISOString() })
+      logs.push({
+        passenger_id: pax.id,
+        categoria: cat,
+        servicio: srv,
+        marcado_at: new Date().toISOString()
+      })
       pkg.logs_hoy = logs
     } else {
       const logs = pkg.logs_hoy || []
@@ -239,7 +253,11 @@ export default function VistaLinkMagico({ token }) {
         hour12: false
       }).format(new Date())
 
-      if (horario?.inicio && horario?.fin && (horaActual < horario.inicio || horaActual > horario.fin)) {
+      if (
+        horario?.inicio &&
+        horario?.fin &&
+        (horaActual < horario.inicio || horaActual > horario.fin)
+      ) {
         const tokenValido = (pkg.tokens_activos || []).find((t) => t.codigo === overrideCode)
         if (!overrideCode || !tokenValido) {
           return {
@@ -251,7 +269,12 @@ export default function VistaLinkMagico({ token }) {
         pkg.tokens_activos = (pkg.tokens_activos || []).filter((t) => t.codigo !== overrideCode)
       }
 
-      logs.push({ passenger_id: pax.id, categoria: cat, servicio: srv, marcado_at: new Date().toISOString() })
+      logs.push({
+        passenger_id: pax.id,
+        categoria: cat,
+        servicio: srv,
+        marcado_at: new Date().toISOString()
+      })
       pkg.logs_hoy = logs
     }
 
@@ -264,12 +287,13 @@ export default function VistaLinkMagico({ token }) {
     })
     setColaPendiente(colaNueva)
 
-    // Recalcular contadores locales
     const total = pkg.pasajeros.length
     const listos =
       cat === 'BUS'
         ? pkg.pasajeros.filter((p) => p.check_in).length
-        : new Set((pkg.logs_hoy || []).filter((l) => l.servicio === srv).map((l) => l.passenger_id)).size
+        : new Set(
+            (pkg.logs_hoy || []).filter((l) => l.servicio === srv).map((l) => l.passenger_id)
+          ).size
 
     pkg.resumen = {
       ...pkg.resumen,
@@ -280,7 +304,9 @@ export default function VistaLinkMagico({ token }) {
 
     const detalles = []
     if (cat === 'BUS' && !pax.saldo_pagado && Number(pax.saldo_pendiente || 0) > 0) {
-      detalles.push(`⚠️ SALDO PENDIENTE: $${Number(pax.saldo_pendiente).toLocaleString('es-CO')}`)
+      detalles.push(
+        `⚠️ SALDO PENDIENTE: $${Number(pax.saldo_pendiente).toLocaleString('es-CO')}`
+      )
     }
     if (pax.alergias && String(pax.alergias).toLowerCase() !== 'ninguna') {
       detalles.push(`⚠️ ALERGIA: ${pax.alergias}`)
@@ -335,7 +361,11 @@ export default function VistaLinkMagico({ token }) {
 
     if (error) {
       const resOff = evaluarOffline(codigo, codigoAEnviar)
-      setAviso({ tipo: resOff.ok ? resOff.tipo : 'error', texto: resOff.texto, detalles: resOff.detalles })
+      setAviso({
+        tipo: resOff.ok ? resOff.tipo : 'error',
+        texto: resOff.texto,
+        detalles: resOff.detalles
+      })
       emitirAlertaEscaneo(resOff.ok ? resOff.tipo : 'error')
     } else if (data) {
       if (data.requiere_token) {
@@ -413,7 +443,6 @@ export default function VistaLinkMagico({ token }) {
   return (
     <div className="min-h-screen bg-slate-100 p-4 overflow-x-hidden">
       <div className="w-full max-w-xl mx-auto space-y-4">
-        {/* Encabezado + Estado de Red */}
         <div className="bg-[#0A1156] text-white rounded-2xl p-4 space-y-2 shadow">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -458,27 +487,35 @@ export default function VistaLinkMagico({ token }) {
           </div>
           <h1 className="text-2xl font-black truncate">{etiquetaServicio}</h1>
           {ultimaSync && (
-            <div className="text-[11px] text-slate-300">
-              Última sincronización: {ultimaSync}
-            </div>
+            <div className="text-[11px] text-slate-300">Última sincronización: {ultimaSync}</div>
           )}
         </div>
 
-        {/* Barra de Sincronización Final (si hay pendientes offline) */}
         {colaPendiente.length > 0 && (
-          <div className="bg-amber-50 border-2 border-amber-400 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+          <div className="bg-amber-50 border-2 border-amber-400 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs font-extrabold text-amber-950">
               📴 {colaPendiente.length} escaneo(s) guardado(s) sin internet.
             </div>
-            <button
-              type="button"
-              disabled={!online || sincronizando}
-              onClick={() => sincronizarEntradaYSalida({ silencioso: false, forzarSubida: true })}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#4C1D95] disabled:opacity-50 text-white rounded-xl text-xs font-extrabold shrink-0"
-            >
-              <CloudUpload className="w-4 h-4" />
-              Sincronizar ahora
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => exportarColaOfflineJson(claveStorage, `cola_${token}.json`)}
+                className="inline-flex items-center gap-1 px-2.5 py-2 bg-white border border-amber-400 text-amber-950 rounded-xl text-xs font-extrabold"
+                title="Respaldar escaneos pendientes en archivo"
+              >
+                <Download className="w-3.5 h-3.5" />
+                JSON
+              </button>
+              <button
+                type="button"
+                disabled={!online || sincronizando}
+                onClick={() => sincronizarEntradaYSalida({ silencioso: false, forzarSubida: true })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#4C1D95] disabled:opacity-50 text-white rounded-xl text-xs font-extrabold"
+              >
+                <CloudUpload className="w-4 h-4" />
+                Sincronizar ahora
+              </button>
+            </div>
           </div>
         )}
 
@@ -491,7 +528,6 @@ export default function VistaLinkMagico({ token }) {
           </div>
         )}
 
-        {/* Contadores */}
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-2xl bg-emerald-50 border-2 border-emerald-300 p-4 text-center">
             <div className="text-xs font-extrabold text-emerald-800 uppercase">🟢 Listos</div>
@@ -506,7 +542,6 @@ export default function VistaLinkMagico({ token }) {
           </div>
         </div>
 
-        {/* Token de permiso */}
         {permiteTokenComida && !mostrarCajaToken && (
           <button
             type="button"
@@ -561,7 +596,6 @@ export default function VistaLinkMagico({ token }) {
           </form>
         )}
 
-        {/* Resultado del escaneo */}
         {aviso && (
           <div
             className={`p-4 rounded-2xl border-2 font-bold space-y-1 ${
@@ -592,7 +626,6 @@ export default function VistaLinkMagico({ token }) {
           </div>
         )}
 
-        {/* Cámara */}
         <div className="bg-white rounded-2xl border-2 border-slate-200 p-4">
           {!habilitado && !mostrarCajaToken ? (
             <div className="text-center py-6 space-y-2 text-slate-600">
