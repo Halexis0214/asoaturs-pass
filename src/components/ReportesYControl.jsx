@@ -1,5 +1,6 @@
 import { QRCodeSVG } from 'qrcode.react'
 import QRCodeLib from 'qrcode'
+import JSZip from 'jszip'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import ModalEditarPasajero from './ModalEditarPasajero'
@@ -12,6 +13,7 @@ import {
   Copy,
   DollarSign,
   Download,
+  FolderArchive,
   Hotel,
   KeyRound,
   MessageCircle,
@@ -86,74 +88,181 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
 }
 
+function slugCarpeta(raw, fallback = 'escarapelas') {
+  return (
+    String(raw || fallback)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || fallback
+  )
+}
+
+function cargarImagenSegura(src) {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => resolve(img)
+    img.onerror = () => resolve(null)
+    img.src = src
+  })
+}
+
+function trazarRectRedondeado(ctx, x, y, w, h, r) {
+  ctx.beginPath()
+  ctx.roundRect(x, y, w, h, r)
+}
+
 async function generarPngEscarapela(pasajero, nombreViaje) {
   const crm = pasajero.clients_crm || {}
   const codigo = String(crm.cedula || pasajero.id)
-  const qrDataUrl = await QRCodeLib.toDataURL(codigo, { width: 220, margin: 1 })
+  const qrDataUrl = await QRCodeLib.toDataURL(codigo, { width: 260, margin: 1 })
+
+  const [logoImg, qrImg] = await Promise.all([
+    cargarImagenSegura('/logo.png'),
+    cargarImagenSegura(qrDataUrl)
+  ])
 
   const canvas = document.createElement('canvas')
-  canvas.width = 720
-  canvas.height = 380
+  canvas.width = 820
+  canvas.height = 440
   const ctx = canvas.getContext('2d')
 
-  ctx.fillStyle = '#FFFFFF'
+  ctx.fillStyle = '#F1F5F9'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
 
-  ctx.fillStyle = '#0A1156'
-  ctx.fillRect(0, 0, canvas.width, 64)
+  ctx.save()
+  trazarRectRedondeado(ctx, 18, 18, canvas.width - 36, canvas.height - 36, 24)
+  ctx.fillStyle = '#FFFFFF'
+  ctx.fill()
+  ctx.lineWidth = 2
+  ctx.strokeStyle = '#CBD5E1'
+  ctx.stroke()
+  ctx.clip()
+
+  const grad = ctx.createLinearGradient(18, 18, canvas.width - 18, 112)
+  grad.addColorStop(0, '#0A1156')
+  grad.addColorStop(1, '#4C1D95')
+  ctx.fillStyle = grad
+  ctx.fillRect(18, 18, canvas.width - 36, 94)
+
+  ctx.fillStyle = '#0095C8'
+  ctx.fillRect(18, 112, canvas.width - 36, 6)
+
+  if (logoImg) {
+    ctx.fillStyle = '#FFFFFF'
+    trazarRectRedondeado(ctx, 36, 32, 66, 66, 12)
+    ctx.fill()
+    ctx.drawImage(logoImg, 42, 38, 54, 54)
+  }
 
   ctx.fillStyle = '#FFFFFF'
-  ctx.font = 'bold 24px sans-serif'
-  ctx.fillText(`ASOATURS Pass - ${nombreViaje || 'Viaje'}`, 24, 41)
+  ctx.font = 'bold 26px sans-serif'
+  ctx.fillText('ASOATURS PASS', logoImg ? 116 : 36, 62)
 
-  ctx.fillStyle = '#0F172A'
-  ctx.font = 'bold 30px sans-serif'
-  ctx.fillText(String(crm.nombre_completo || 'Pasajero').slice(0, 34), 24, 122)
+  ctx.fillStyle = '#E0E7FF'
+  ctx.font = '600 18px sans-serif'
+  ctx.fillText(String(nombreViaje || 'Viaje').slice(0, 44), logoImg ? 116 : 36, 90)
 
-  ctx.fillStyle = '#334155'
-  ctx.font = '22px sans-serif'
-  ctx.fillText(`CC: ${crm.cedula || '-'}`, 24, 166)
-  ctx.fillText(
-    `Bus: ${pasajero.bus_asignado || 'Sin bus'}  |  Hab: ${pasajero.habitacion || 'Por asignar'}`,
-    24,
-    206
-  )
-  if (pasajero.grupo_familiar) {
-    ctx.fillText(`Grupo familiar: ${pasajero.grupo_familiar}`, 24, 246)
+  ctx.fillStyle = '#0A1156'
+  ctx.font = 'bold 34px sans-serif'
+  ctx.fillText(String(crm.nombre_completo || 'Pasajero').slice(0, 30), 38, 168)
+
+  ctx.fillStyle = '#475569'
+  ctx.font = '600 21px sans-serif'
+  ctx.fillText(`CC ${crm.cedula || '-'}`, 38, 202)
+
+  const chips = [
+    pasajero.bus_asignado || 'Sin bus',
+    `Hab ${pasajero.habitacion || 'Por asignar'}`,
+    ...(pasajero.grupo_familiar ? [`Fam: ${pasajero.grupo_familiar}`] : [])
+  ]
+  let chipX = 38
+  ctx.font = 'bold 17px sans-serif'
+  for (const label of chips) {
+    const txt = String(label).slice(0, 24)
+    const w = ctx.measureText(txt).width + 26
+    trazarRectRedondeado(ctx, chipX, 224, w, 36, 18)
+    ctx.fillStyle = '#EEF2FF'
+    ctx.fill()
+    ctx.fillStyle = '#0A1156'
+    ctx.fillText(txt, chipX + 13, 248)
+    chipX += w + 10
   }
-  ctx.fillStyle = '#92400E'
-  ctx.font = 'bold 20px sans-serif'
+
+  const tieneAlergia =
+    crm.alergias && String(crm.alergias).trim().toLowerCase() !== 'ninguna'
+  trazarRectRedondeado(ctx, 38, 286, 460, 104, 16)
+  ctx.fillStyle = tieneAlergia ? '#FEF2F2' : '#F8FAFC'
+  ctx.fill()
+  ctx.lineWidth = 1.5
+  ctx.strokeStyle = tieneAlergia ? '#FCA5A5' : '#E2E8F0'
+  ctx.stroke()
+
+  ctx.fillStyle = tieneAlergia ? '#991B1B' : '#0F172A'
+  ctx.font = 'bold 19px sans-serif'
+  ctx.fillText(`RH: ${crm.rh || '-'}`, 54, 322)
   ctx.fillText(
-    `RH: ${crm.rh || '-'}  |  Alergias: ${crm.alergias || 'Ninguna'}`,
-    24,
-    292
+    `Alergias: ${String(crm.alergias || 'Ninguna').slice(0, 28)}`,
+    54,
+    354
+  )
+  ctx.fillStyle = '#64748B'
+  ctx.font = '15px sans-serif'
+  ctx.fillText(
+    `Emergencia: ${String(crm.contacto_emergencia || '-').slice(0, 34)}`,
+    54,
+    379
   )
 
-  const img = new Image()
-  img.src = qrDataUrl
-  await new Promise((resolve, reject) => {
-    img.onload = resolve
-    img.onerror = reject
-  })
-  ctx.drawImage(img, 470, 96, 216, 216)
+  trazarRectRedondeado(ctx, 526, 142, 254, 248, 20)
+  ctx.fillStyle = '#F8FAFC'
+  ctx.fill()
+  ctx.lineWidth = 2
+  ctx.strokeStyle = '#0A1156'
+  ctx.stroke()
 
-  ctx.fillStyle = '#64748B'
-  ctx.font = '16px sans-serif'
-  ctx.fillText(`Codigo: ${codigo}`, 470, 338)
+  if (qrImg) {
+    ctx.drawImage(qrImg, 558, 158, 190, 190)
+  }
+
+  ctx.fillStyle = '#4C1D95'
+  ctx.font = 'bold 15px sans-serif'
+  ctx.textAlign = 'center'
+  ctx.fillText(`PASE QR · ${codigo}`, 653, 374)
+  ctx.textAlign = 'left'
+
+  ctx.restore()
+
+  const safeName = slugCarpeta(crm.nombre_completo, 'escarapela')
+  const fileName = `escarapela_${safeName}_${slugCarpeta(codigo, 'qr')}.png`
 
   return new Promise((resolve) => {
     canvas.toBlob((blob) => {
-      const safeName = String(crm.nombre_completo || 'escarapela')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '_')
       resolve({
         blob,
-        file: blob
-          ? new File([blob], `escarapela_${safeName}.png`, { type: 'image/png' })
-          : null
+        fileName,
+        file: blob ? new File([blob], fileName, { type: 'image/png' }) : null
       })
     }, 'image/png')
   })
+}
+
+async function construirZipEscarapelas(integrantes, nombreCarpeta, nombreViaje) {
+  const zip = new JSZip()
+  const carpeta = slugCarpeta(nombreCarpeta, 'escarapelas')
+  const folder = zip.folder(carpeta)
+
+  for (let i = 0; i < integrantes.length; i += 1) {
+    const pax = integrantes[i]
+    const { blob, fileName } = await generarPngEscarapela(pax, nombreViaje)
+    if (blob && folder) {
+      folder.file(`${String(i + 1).padStart(2, '0')}_${fileName}`, blob)
+    }
+  }
+
+  const blobZip = await zip.generateAsync({ type: 'blob' })
+  return { blobZip, fileName: `${carpeta}.zip` }
 }
 
 export default function ReportesYControl({ onVolver }) {
@@ -687,12 +796,12 @@ export default function ReportesYControl({ onVolver }) {
     setGenerandoPng(true)
     try {
       for (const pax of integrantes) {
-        const { blob, file } = await generarPngEscarapela(pax, viajeActual?.nombre)
-        if (!blob || !file) continue
+        const { blob, fileName } = await generarPngEscarapela(pax, viajeActual?.nombre)
+        if (!blob) continue
         const url = URL.createObjectURL(blob)
         const a = document.createElement('a')
         a.href = url
-        a.download = file.name
+        a.download = fileName
         a.click()
         URL.revokeObjectURL(url)
       }
@@ -707,9 +816,35 @@ export default function ReportesYControl({ onVolver }) {
     }
   }
 
+  const descargarZip = async (integrantes, nombreCarpeta) => {
+    if (!integrantes.length) return
+    setGenerandoPng(true)
+    try {
+      const { blobZip, fileName } = await construirZipEscarapelas(
+        integrantes,
+        nombreCarpeta,
+        viajeActual?.nombre
+      )
+      const url = URL.createObjectURL(blobZip)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = fileName
+      a.click()
+      URL.revokeObjectURL(url)
+      setAviso({
+        tipo: 'ok',
+        texto: `ZIP listo (${integrantes.length} escarapela(s)): ${fileName}`
+      })
+    } catch (_) {
+      setAviso({ tipo: 'error', texto: 'No se pudo generar el archivo ZIP.' })
+    } finally {
+      setGenerandoPng(false)
+    }
+  }
+
   const compartirEscarapelasNativo = async (integrantes) => {
     if (!navigator.share || !navigator.canShare) {
-      await descargarEscarapelasPng(integrantes)
+      await descargarZip(integrantes, modalWhatsApp?.grupo || viajeActual?.nombre)
       return
     }
     setGenerandoPng(true)
@@ -732,10 +867,12 @@ export default function ReportesYControl({ onVolver }) {
         }
         setAviso({ tipo: 'ok', texto: 'Escarapelas compartidas y envío registrado.' })
       } else {
-        await descargarEscarapelasPng(integrantes)
+        await descargarZip(integrantes, modalWhatsApp?.grupo || viajeActual?.nombre)
       }
     } catch (err) {
-      if (err?.name !== 'AbortError') await descargarEscarapelasPng(integrantes)
+      if (err?.name !== 'AbortError') {
+        await descargarZip(integrantes, modalWhatsApp?.grupo || viajeActual?.nombre)
+      }
     } finally {
       setGenerandoPng(false)
     }
@@ -1321,12 +1458,26 @@ export default function ReportesYControl({ onVolver }) {
                 </button>
                 <button
                   type="button"
+                  disabled={pasajerosParaImprimir.length === 0 || generandoPng}
+                  onClick={() =>
+                    descargarZip(
+                      pasajerosParaImprimir,
+                      viajeActual?.nombre || 'escarapelas'
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#4C1D95] disabled:opacity-50 text-white"
+                >
+                  <FolderArchive className="w-3.5 h-3.5" />
+                  ZIP ({pasajerosParaImprimir.length})
+                </button>
+                <button
+                  type="button"
                   disabled={pasajerosParaImprimir.length === 0}
                   onClick={() => setModalImpresion(true)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#0A1156] disabled:opacity-50 text-white"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  Imprimir Escarapelas ({pasajerosParaImprimir.length})
+                  Imprimir ({pasajerosParaImprimir.length})
                 </button>
               </div>
             </div>
@@ -1685,6 +1836,20 @@ export default function ReportesYControl({ onVolver }) {
               <button
                 type="button"
                 disabled={generandoPng}
+                onClick={() =>
+                  descargarZip(
+                    modalWhatsApp.integrantes,
+                    modalWhatsApp.grupo || 'grupo_familiar'
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-amber-600 text-white font-bold rounded-xl text-sm"
+              >
+                <FolderArchive className="w-4 h-4" />
+                ZIP Grupo
+              </button>
+              <button
+                type="button"
+                disabled={generandoPng}
                 onClick={() => descargarEscarapelasPng(modalWhatsApp.integrantes)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-sky-600 text-white font-bold rounded-xl text-sm"
               >
@@ -1727,7 +1892,21 @@ export default function ReportesYControl({ onVolver }) {
               <h3 className="text-xl font-extrabold text-[#0A1156]">
                 Escarapelas ({pasajerosParaImprimir.length})
               </h3>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={generandoPng}
+                  onClick={() =>
+                    descargarZip(
+                      pasajerosParaImprimir,
+                      viajeActual?.nombre || 'escarapelas'
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-600 text-white font-bold rounded-xl"
+                >
+                  <FolderArchive className="w-4 h-4" />
+                  Descargar ZIP
+                </button>
                 <button
                   type="button"
                   onClick={() => window.print()}
@@ -1749,28 +1928,61 @@ export default function ReportesYControl({ onVolver }) {
               {pasajerosParaImprimir.map((p) => {
                 const crm = p.clients_crm || {}
                 const codigo = String(crm.cedula || p.id)
+                const tieneAlergia =
+                  crm.alergias && String(crm.alergias).trim().toLowerCase() !== 'ninguna'
                 return (
                   <div
                     key={p.id}
-                    className="border-2 border-dashed border-slate-400 rounded-xl p-3 flex items-center justify-between gap-3 escarapela-item"
+                    className="border-2 border-[#0A1156]/30 rounded-2xl overflow-hidden bg-white escarapela-item flex flex-col"
                   >
-                    <div className="space-y-0.5 text-xs min-w-0">
-                      <div className="font-extrabold text-[#0A1156] uppercase">
-                        ASOATURS · {viajeActual?.nombre || 'Viaje'}
+                    <div
+                      className="px-3 py-2 text-white flex items-center justify-between gap-2"
+                      style={{
+                        background: 'linear-gradient(90deg, #0A1156 0%, #4C1D95 100%)',
+                        borderBottom: '3px solid #0095C8'
+                      }}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <img
+                          src="/logo.png"
+                          alt="ASOATURS"
+                          className="w-6 h-6 rounded bg-white p-0.5 object-contain shrink-0"
+                        />
+                        <span className="text-[11px] font-extrabold uppercase truncate">
+                          {viajeActual?.nombre || 'ASOATURS Pass'}
+                        </span>
                       </div>
-                      <div className="font-bold text-slate-900 truncate">
-                        {crm.nombre_completo}
-                      </div>
-                      <div className="text-slate-600">CC {crm.cedula || '-'}</div>
-                      <div className="text-slate-600">
-                        {p.bus_asignado || 'Sin bus'} · Hab {p.habitacion || '-'}
-                      </div>
-                      <div className="text-[11px] text-amber-800 font-semibold">
-                        RH {crm.rh || '-'} · {crm.alergias || 'Sin alergias'}
-                      </div>
+                      <span className="text-[10px] font-bold bg-white/15 px-1.5 py-0.5 rounded shrink-0">
+                        QR
+                      </span>
                     </div>
-                    <div className="shrink-0 bg-white p-1.5 border rounded-lg">
-                      <QRCodeSVG value={codigo} size={84} />
+                    <div className="p-3 flex items-center justify-between gap-3">
+                      <div className="space-y-0.5 text-xs min-w-0">
+                        <div className="font-extrabold text-[#0A1156] truncate">
+                          {crm.nombre_completo}
+                        </div>
+                        <div className="text-slate-600 font-semibold">
+                          CC {crm.cedula || '-'}
+                        </div>
+                        <div className="text-slate-700">
+                          {p.bus_asignado || 'Sin bus'} · Hab {p.habitacion || '-'}
+                        </div>
+                        {p.grupo_familiar && (
+                          <div className="text-[11px] text-[#4C1D95] font-bold truncate">
+                            Fam: {p.grupo_familiar}
+                          </div>
+                        )}
+                        <div
+                          className={`text-[11px] font-semibold ${
+                            tieneAlergia ? 'text-red-700' : 'text-slate-600'
+                          }`}
+                        >
+                          RH {crm.rh || '-'} · {crm.alergias || 'Sin alergias'}
+                        </div>
+                      </div>
+                      <div className="shrink-0 bg-slate-50 p-1.5 border border-[#0A1156]/20 rounded-xl">
+                        <QRCodeSVG value={codigo} size={82} />
+                      </div>
                     </div>
                   </div>
                 )
